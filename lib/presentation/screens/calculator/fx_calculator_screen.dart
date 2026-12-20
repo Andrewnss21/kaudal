@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -8,12 +10,17 @@ import '../../../core/theme/kaudal_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/validators.dart';
 import '../../../domain/entities/finance_transaction.dart';
+import '../../../domain/entities/fx_rate.dart';
 import '../../providers/finance_provider.dart';
 import '../../widgets/kaudal_logo.dart';
+import '../../widgets/tactile_keypad_button.dart';
 import '../transactions/transaction_form_sheet.dart';
 
-/// Calculadora multimoneda estilo Rial (USD / VES / USDT) con teclado numérico propio
-/// y actualización directa de tasas de cambio persistidas en SQLite (`fx_rates`).
+/// Calculadora multimoneda (USD / VES / USDT) de cero lag:
+/// - Visor origen y visor convertido aislados en sus propios [RepaintBoundary] +
+///   [ValueListenableBuilder] sobre `_expressionNotifier`.
+/// - Cero `setState` de pantalla completa y cero `notifyListeners()` al teclear.
+/// - Teclado estático en [RepaintBoundary] con botones ligeros y háptica no bloqueante.
 class FxCalculatorScreen extends StatefulWidget {
   const FxCalculatorScreen({super.key});
 
@@ -22,71 +29,111 @@ class FxCalculatorScreen extends StatefulWidget {
 }
 
 class _FxCalculatorScreenState extends State<FxCalculatorScreen> {
+  final ValueNotifier<String> _expressionNotifier = ValueNotifier<String>('1');
   String _fromCurrency = 'USD';
   String _toCurrency = 'VES';
-  String _expression = '1';
 
-  double get _evaluatedInput {
-    final clean = _expression.replaceAll(',', '.').trim();
+  @override
+  void dispose() {
+    _expressionNotifier.dispose();
+    super.dispose();
+  }
+
+  double _evaluateExpression(String raw) {
+    final clean = raw.replaceAll(',', '.').trim();
     if (clean.isEmpty) return 0.0;
     return _evaluateBasicExpression(clean) ?? 0.0;
   }
 
   void _appendToken(String token) {
-    setState(() {
-      if (token == 'C') {
-        _expression = '0';
-        return;
-      }
-      if (token == '⌫') {
-        if (_expression.length <= 1) {
-          _expression = '0';
-        } else {
-          _expression = _expression.substring(0, _expression.length - 1);
-        }
-        return;
-      }
-      if (token == '=') {
-        final result = _evaluatedInput;
-        _expression = result == result.roundToDouble()
-            ? result.toStringAsFixed(0)
-            : result.toStringAsFixed(2);
-        return;
-      }
+    final expr = _expressionNotifier.value;
 
-      const ops = {'+', '-', '×', '÷'};
-      if (ops.contains(token)) {
-        if (_expression.isEmpty) return;
-        final last = _expression[_expression.length - 1];
-        if (ops.contains(last)) {
-          _expression = _expression.substring(0, _expression.length - 1) + token;
-        } else {
-          _expression += token;
-        }
-        return;
-      }
+    if (token == 'C') {
+      if (expr != '0') _expressionNotifier.value = '0';
+      return;
+    }
+    if (token == '⌫') {
+      final next = expr.length <= 1 ? '0' : expr.substring(0, expr.length - 1);
+      if (next != expr) _expressionNotifier.value = next;
+      return;
+    }
+    if (token == '=') {
+      final result = _evaluateExpression(expr);
+      _expressionNotifier.value = result == result.roundToDouble()
+          ? result.toStringAsFixed(0)
+          : result.toStringAsFixed(2);
+      return;
+    }
 
-      if (token == ',') {
-        final parts = _expression.split(RegExp(r'[+\-×÷]'));
-        if (parts.last.contains(',') || parts.last.contains('.')) return;
-        _expression += ',';
-        return;
+    const ops = {'+', '-', '×', '÷'};
+    if (ops.contains(token)) {
+      if (expr.isEmpty) return;
+      final last = expr[expr.length - 1];
+      if (ops.contains(last)) {
+        _expressionNotifier.value = expr.substring(0, expr.length - 1) + token;
+      } else {
+        _expressionNotifier.value = expr + token;
       }
+      return;
+    }
 
-      if (_expression == '0' && token != ',') {
-        _expression = token == '00' ? '0' : token;
-      } else if (_expression.length < 18) {
-        _expression += token;
-      }
-    });
+    if (token == ',') {
+      final parts = expr.split(RegExp(r'[+\-×÷]'));
+      if (parts.last.contains(',') || parts.last.contains('.')) return;
+      _expressionNotifier.value = '$expr,';
+      return;
+    }
+
+    if (expr == '0' && token != ',') {
+      final next = token == '00' ? '0' : token;
+      if (next != expr) _expressionNotifier.value = next;
+    } else if (expr.length < 18) {
+      _expressionNotifier.value = expr + token;
+    }
   }
 
   void _swapCurrencies() {
+    unawaited(HapticFeedback.selectionClick());
     setState(() {
       final tmp = _fromCurrency;
       _fromCurrency = _toCurrency;
       _toCurrency = tmp;
     });
+  }
+
+  Future<void> _copyConverted(FxRateSnapshot rates) async {
+    unawaited(HapticFeedback.selectionClick());
+    final inputVal = _evaluateExpression(_expressionNotifier.value);
+    final converted = CurrencyConverter.convert(
+      amount: inputVal,
+      fromCurrency: _fromCurrency,
+      toCurrency: _toCurrency,
+      rates: rates,
+    );
+    final formatted = KaudalFormatters.formatMoney(converted, _toCurrency);
+    await Clipboard.setData(ClipboardData(text: formatted));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Copiado: $formatted')),
+      );
+    }
+  }
+
+  void _registerConverted(FxRateSnapshot rates) {
+    unawaited(HapticFeedback.lightImpact());
+    final inputVal = _evaluateExpression(_expressionNotifier.value);
+    final converted = CurrencyConverter.convert(
+      amount: inputVal,
+      fromCurrency: _fromCurrency,
+      toCurrency: _toCurrency,
+      rates: rates,
+    );
+    showTransactionFormSheet(
+      context,
+      initialType: TransactionType.expense,
+      initialAmount: converted > 0 ? converted : inputVal,
+      initialCurrency: converted > 0 ? _toCurrency : _fromCurrency,
+    );
   }
 
   Future<void> _showEditRatesDialog() async {
@@ -182,23 +229,17 @@ class _FxCalculatorScreenState extends State<FxCalculatorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final provider = context.watch<FinanceProvider>();
-    final rates = provider.fxRates;
-    final inputVal = _evaluatedInput;
-    final converted = CurrencyConverter.convert(
-      amount: inputVal,
-      fromCurrency: _fromCurrency,
-      toCurrency: _toCurrency,
-      rates: rates,
+    final rates = context.select<FinanceProvider, FxRateSnapshot>(
+      (p) => p.fxRates,
     );
     final unitRate = CurrencyConverter.directRate(
       fromCurrency: _fromCurrency,
       toCurrency: _toCurrency,
       rates: rates,
     );
-
     final rateDescription =
         '1 $_fromCurrency = ${KaudalFormatters.formatMoney(unitRate, _toCurrency)}';
+    final fromSymbol = KaudalFormatters.currencySymbol(_fromCurrency);
 
     return Scaffold(
       appBar: AppBar(
@@ -215,17 +256,20 @@ class _FxCalculatorScreenState extends State<FxCalculatorScreen> {
         children: [
           Expanded(
             child: SingleChildScrollView(
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
               padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Moneda origen
                   Align(
                     alignment: Alignment.centerLeft,
                     child: _CurrencyDropdownPill(
                       value: _fromCurrency,
                       onChanged: (val) {
                         if (val == null) return;
+                        unawaited(HapticFeedback.selectionClick());
                         setState(() {
                           if (val == _toCurrency) {
                             _toCurrency = _fromCurrency;
@@ -236,34 +280,45 @@ class _FxCalculatorScreenState extends State<FxCalculatorScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  Text(
-                    '${KaudalFormatters.currencySymbol(_fromCurrency)} $_expression',
-                    style: const TextStyle(
-                      fontSize: 38,
-                      fontWeight: FontWeight.w800,
-                      color: KaudalColors.navy,
-                      letterSpacing: -1.1,
-                      fontFeatures: [FontFeature.tabularFigures()],
+
+                  // Visor numérico origen aislado en su propio RepaintBoundary
+                  RepaintBoundary(
+                    child: ValueListenableBuilder<String>(
+                      valueListenable: _expressionNotifier,
+                      builder: (context, expr, _) {
+                        final fontSize = expr.length > 13
+                            ? 26.0
+                            : (expr.length > 9 ? 32.0 : 38.0);
+                        return Text(
+                          '$fromSymbol $expr',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: fontSize,
+                            fontWeight: FontWeight.w800,
+                            color: context.kdTextPrimary,
+                            letterSpacing: -1.1,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        );
+                      },
                     ),
                   ),
                   const SizedBox(height: 14),
 
-                  // Línea divisora con botón circular de intercambio (estilo Rial)
+                  // Separador + botón swap (fuera de ValueListenableBuilder: nunca se reconstruye al teclear)
                   Stack(
                     alignment: Alignment.center,
                     children: [
-                      const Divider(color: KaudalColors.border, thickness: 1),
-                      InkWell(
-                        onTap: _swapCurrencies,
-                        borderRadius: BorderRadius.circular(28),
-                        child: Container(
+                      Divider(color: context.kdBorder, thickness: 1),
+                      TactileKeypadButton(
+                        height: 48,
+                        borderRadius: 24,
+                        backgroundColor: KaudalColors.electricBlue,
+                        onPressed: _swapCurrencies,
+                        child: const SizedBox(
                           width: 48,
-                          height: 48,
-                          decoration: const BoxDecoration(
-                            color: KaudalColors.electricBlue,
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
+                          child: Icon(
                             Icons.swap_vert_rounded,
                             color: KaudalColors.white,
                             size: 24,
@@ -274,13 +329,14 @@ class _FxCalculatorScreenState extends State<FxCalculatorScreen> {
                   ),
                   const SizedBox(height: 14),
 
-                  // Moneda destino
+                  // Selector moneda destino (fuera de ValueListenableBuilder)
                   Align(
                     alignment: Alignment.centerLeft,
                     child: _CurrencyDropdownPill(
                       value: _toCurrency,
                       onChanged: (val) {
                         if (val == null) return;
+                        unawaited(HapticFeedback.selectionClick());
                         setState(() {
                           if (val == _fromCurrency) {
                             _fromCurrency = _toCurrency;
@@ -291,53 +347,62 @@ class _FxCalculatorScreenState extends State<FxCalculatorScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
+
+                  // Visor convertido aislado en RepaintBoundary + botones estáticos al lado
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
                       Expanded(
-                        child: Text(
-                          KaudalFormatters.formatMoney(converted, _toCurrency),
-                          style: const TextStyle(
-                            fontSize: 36,
-                            fontWeight: FontWeight.w800,
-                            color: KaudalColors.electricBlue,
-                            letterSpacing: -1.0,
-                            fontFeatures: [FontFeature.tabularFigures()],
+                        child: RepaintBoundary(
+                          child: ValueListenableBuilder<String>(
+                            valueListenable: _expressionNotifier,
+                            builder: (context, expr, _) {
+                              final inputVal = _evaluateExpression(expr);
+                              final converted = CurrencyConverter.convert(
+                                amount: inputVal,
+                                fromCurrency: _fromCurrency,
+                                toCurrency: _toCurrency,
+                                rates: rates,
+                              );
+                              final formatted = KaudalFormatters.formatMoney(
+                                converted,
+                                _toCurrency,
+                              );
+                              final fontSize = formatted.length > 15
+                                  ? 24.0
+                                  : (formatted.length > 11 ? 29.0 : 34.0);
+                              return Text(
+                                formatted,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: fontSize,
+                                  fontWeight: FontWeight.w800,
+                                  color: KaudalColors.electricBlue,
+                                  letterSpacing: -1.0,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              );
+                            },
                           ),
                         ),
                       ),
                       IconButton.filledTonal(
                         tooltip: 'Copiar resultado',
-                        onPressed: () async {
-                          final formatted = KaudalFormatters.formatMoney(
-                            converted,
-                            _toCurrency,
-                          );
-                          await Clipboard.setData(ClipboardData(text: formatted));
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('Copiado: $formatted')),
-                            );
-                          }
-                        },
+                        onPressed: () => _copyConverted(rates),
                         icon: const Icon(Icons.copy_rounded, size: 18),
                       ),
                       const SizedBox(width: 6),
                       IconButton.filledTonal(
                         tooltip: 'Registrar como movimiento',
-                        onPressed: () {
-                          showTransactionFormSheet(
-                            context,
-                            initialType: TransactionType.expense,
-                            initialAmount: converted > 0 ? converted : inputVal,
-                            initialCurrency:
-                                converted > 0 ? _toCurrency : _fromCurrency,
-                          );
-                        },
+                        onPressed: () => _registerConverted(rates),
                         icon: const Icon(Icons.add_card_rounded, size: 18),
                       ),
                     ],
                   ),
+
                   const SizedBox(height: 16),
 
                   // Banner de tasa actual editable
@@ -350,9 +415,9 @@ class _FxCalculatorScreenState extends State<FxCalculatorScreen> {
                         vertical: 10,
                       ),
                       decoration: BoxDecoration(
-                        color: KaudalColors.white,
+                        color: context.kdCard,
                         borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: KaudalColors.border),
+                        border: Border.all(color: context.kdBorder),
                       ),
                       child: Column(
                         children: [
@@ -361,10 +426,10 @@ class _FxCalculatorScreenState extends State<FxCalculatorScreen> {
                             children: [
                               Text(
                                 rateDescription,
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontWeight: FontWeight.w700,
                                   fontSize: 14,
-                                  color: KaudalColors.navy,
+                                  color: context.kdTextPrimary,
                                 ),
                               ),
                               const SizedBox(width: 6),
@@ -380,9 +445,9 @@ class _FxCalculatorScreenState extends State<FxCalculatorScreen> {
                             rates.updatedAt != null
                                 ? 'Actualizado ${KaudalFormatters.formatTimestamp(rates.updatedAt!)} · Toca para editar'
                                 : 'Tasa de referencia local · Toca para editar',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11,
-                              color: KaudalColors.textMuted,
+                              color: context.kdTextMuted,
                             ),
                           ),
                         ],
@@ -390,65 +455,68 @@ class _FxCalculatorScreenState extends State<FxCalculatorScreen> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  const Center(
-                    child: KaudalLogo(size: 18, darkSurface: false),
-                  ),
+                  const Center(child: KaudalLogo(size: 20)),
                 ],
               ),
             ),
           ),
 
-          // Teclado numérico estilo Rial
-          Container(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 18),
-            decoration: const BoxDecoration(
-              color: KaudalColors.white,
-              borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-              border: Border(top: BorderSide(color: KaudalColors.border)),
-            ),
-            child: SafeArea(
-              top: false,
-              child: Column(
-                children: [
-                  _KeypadRow(
-                    keys: const ['÷', '×', '-', '+'],
-                    onTap: _appendToken,
-                    accentIndices: const {0, 1, 2, 3},
-                  ),
-                  const SizedBox(height: 8),
-                  _KeypadRow(
-                    keys: const ['1', '2', '3', '⌫'],
-                    onTap: _appendToken,
-                  ),
-                  const SizedBox(height: 8),
-                  _KeypadRow(
-                    keys: const ['4', '5', '6', 'C'],
-                    onTap: _appendToken,
-                    warningIndex: 3,
-                  ),
-                  const SizedBox(height: 8),
-                  _KeypadRow(
-                    keys: const ['7', '8', '9', '='],
-                    onTap: _appendToken,
-                    primaryIndex: 3,
-                  ),
-                  const SizedBox(height: 8),
-                  _KeypadRow(
-                    keys: const [',', '0', '00', 'USAR'],
-                    onTap: (token) {
-                      if (token == 'USAR') {
-                        showTransactionFormSheet(
-                          context,
-                          initialAmount: inputVal > 0 ? inputVal : 1.0,
-                          initialCurrency: _fromCurrency,
-                        );
-                      } else {
-                        _appendToken(token);
-                      }
-                    },
-                    navyIndex: 3,
-                  ),
-                ],
+          // Grid de teclas aislado en RepaintBoundary con filas estáticas
+          RepaintBoundary(
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 18),
+              decoration: BoxDecoration(
+                color: context.kdCard,
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(26)),
+                border: Border(top: BorderSide(color: context.kdBorder)),
+              ),
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  children: [
+                    _KeypadRow(
+                      keys: const ['÷', '×', '-', '+'],
+                      onTap: _appendToken,
+                      accentIndices: const {0, 1, 2, 3},
+                    ),
+                    const SizedBox(height: 8),
+                    _KeypadRow(
+                      keys: const ['1', '2', '3', '⌫'],
+                      onTap: _appendToken,
+                    ),
+                    const SizedBox(height: 8),
+                    _KeypadRow(
+                      keys: const ['4', '5', '6', 'C'],
+                      onTap: _appendToken,
+                      warningIndex: 3,
+                    ),
+                    const SizedBox(height: 8),
+                    _KeypadRow(
+                      keys: const ['7', '8', '9', '='],
+                      onTap: _appendToken,
+                      primaryIndex: 3,
+                    ),
+                    const SizedBox(height: 8),
+                    _KeypadRow(
+                      keys: const [',', '0', '00', 'USAR'],
+                      onTap: (token) {
+                        if (token == 'USAR') {
+                          final val =
+                              _evaluateExpression(_expressionNotifier.value);
+                          showTransactionFormSheet(
+                            context,
+                            initialAmount: val > 0 ? val : 1.0,
+                            initialCurrency: _fromCurrency,
+                          );
+                        } else {
+                          _appendToken(token);
+                        }
+                      },
+                      navyIndex: 3,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -457,7 +525,6 @@ class _FxCalculatorScreenState extends State<FxCalculatorScreen> {
     );
   }
 
-  /// Evaluador aritmético seguro de 4 operaciones con precedencia (`×`/`÷` antes de `+`/`-`).
   static double? _evaluateBasicExpression(String expr) {
     final tokens = <String>[];
     final current = StringBuffer();
@@ -492,7 +559,6 @@ class _FxCalculatorScreenState extends State<FxCalculatorScreen> {
     }
     if (values.isEmpty) return 0.0;
 
-    // Primera pasada: multiplicación y división
     final reducedValues = <double>[values.first];
     final reducedOps = <String>[];
     for (int i = 0; i < ops.length && i + 1 < values.length; i++) {
@@ -509,7 +575,6 @@ class _FxCalculatorScreenState extends State<FxCalculatorScreen> {
       }
     }
 
-    // Segunda pasada: suma y resta
     var total = reducedValues.first;
     for (int i = 0; i < reducedOps.length && i + 1 < reducedValues.length; i++) {
       if (reducedOps[i] == '+') {
@@ -536,13 +601,14 @@ class _CurrencyDropdownPill extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
       decoration: BoxDecoration(
-        color: KaudalColors.white,
+        color: context.kdCard,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: KaudalColors.border),
+        border: Border.all(color: context.kdBorder),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
           value: value,
+          dropdownColor: context.kdCard,
           borderRadius: BorderRadius.circular(16),
           icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
           items: KaudalCategories.supportedCurrencies
@@ -551,10 +617,10 @@ class _CurrencyDropdownPill extends StatelessWidget {
                   value: code,
                   child: Text(
                     '$code · ${KaudalFormatters.currencyLabel(code)}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 14,
-                      color: KaudalColors.navy,
+                      color: context.kdTextPrimary,
                     ),
                   ),
                 ),
@@ -591,35 +657,38 @@ class _KeypadRow extends StatelessWidget {
         for (int i = 0; i < keys.length; i++) ...[
           if (i > 0) const SizedBox(width: 8),
           Expanded(
-            child: InkWell(
-              onTap: () => onTap(keys[i]),
-              borderRadius: BorderRadius.circular(22),
-              child: Container(
-                height: 50,
-                decoration: BoxDecoration(
+            child: TactileKeypadButton(
+              height: 50,
+              borderRadius: 22,
+              heavyHaptic: primaryIndex == i || navyIndex == i,
+              backgroundColor: primaryIndex == i
+                  ? KaudalColors.electricBlue
+                  : (navyIndex == i
+                      ? (context.isDarkMode
+                          ? KaudalColors.sky
+                          : KaudalColors.navy)
+                      : (accentIndices.contains(i)
+                          ? context.kdPrimarySoft
+                          : context.kdSurfaceMuted)),
+              onPressed: () => onTap(keys[i]),
+              child: Text(
+                keys[i],
+                style: TextStyle(
+                  fontSize: keys[i].length > 2 ? 12 : 19,
+                  fontWeight: FontWeight.w700,
                   color: primaryIndex == i
-                      ? KaudalColors.electricBlue
+                      ? KaudalColors.white
                       : (navyIndex == i
-                          ? KaudalColors.navy
-                          : (accentIndices.contains(i)
-                              ? KaudalColors.electricBlueSoft
-                              : KaudalColors.surfaceMuted)),
-                  borderRadius: BorderRadius.circular(22),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  keys[i],
-                  style: TextStyle(
-                    fontSize: keys[i].length > 2 ? 12 : 19,
-                    fontWeight: FontWeight.w700,
-                    color: (primaryIndex == i || navyIndex == i)
-                        ? KaudalColors.white
-                        : (warningIndex == i
-                            ? KaudalColors.rose
-                            : (accentIndices.contains(i)
-                                ? KaudalColors.electricBlue
-                                : KaudalColors.navy)),
-                  ),
+                          ? (context.isDarkMode
+                              ? KaudalColors.navy
+                              : KaudalColors.white)
+                          : (warningIndex == i
+                              ? KaudalColors.rose
+                              : (accentIndices.contains(i)
+                                  ? (context.isDarkMode
+                                      ? KaudalColors.sky
+                                      : KaudalColors.electricBlue)
+                                  : context.kdTextPrimary))),
                 ),
               ),
             ),

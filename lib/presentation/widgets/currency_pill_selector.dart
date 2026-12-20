@@ -18,6 +18,8 @@ class CurrencyPillSelector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final effectiveDark = darkSurface || context.isDarkMode;
+
     return Wrap(
       spacing: 8,
       runSpacing: 8,
@@ -26,14 +28,14 @@ class CurrencyPillSelector extends StatelessWidget {
         final isSelected = selectedCurrency.toUpperCase() == code;
         final bg = isSelected
             ? KaudalColors.electricBlue
-            : (darkSurface
+            : (effectiveDark
                 ? Colors.white.withValues(alpha: 0.10)
-                : KaudalColors.surfaceMuted);
+                : context.kdSurfaceMuted);
         final fg = isSelected
             ? KaudalColors.white
-            : (darkSurface
-                ? Colors.white.withValues(alpha: 0.78)
-                : KaudalColors.textSecondary);
+            : (effectiveDark
+                ? KaudalColors.darkTextPrimary.withValues(alpha: 0.82)
+                : context.kdTextSecondary);
 
         return InkWell(
           onTap: () => onSelected(code),
@@ -47,9 +49,9 @@ class CurrencyPillSelector extends StatelessWidget {
               border: Border.all(
                 color: isSelected
                     ? KaudalColors.electricBlue
-                    : (darkSurface
+                    : (effectiveDark
                         ? Colors.white.withValues(alpha: 0.12)
-                        : KaudalColors.border),
+                        : context.kdBorder),
               ),
             ),
             child: Row(

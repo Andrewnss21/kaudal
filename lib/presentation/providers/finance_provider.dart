@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 
 import '../../core/services/ant_expense_analyzer.dart';
 import '../../core/services/backup_exporter.dart';
@@ -47,6 +47,7 @@ class FinanceProvider extends ChangeNotifier {
   UserAccount? _currentUser;
   String _displayCurrency = 'USD';
   bool _hideBalance = false;
+  ThemeMode _themeMode = ThemeMode.light;
 
   FxRateSnapshot _fxRates = FxRateSnapshot.defaults;
   List<FxRate> _fxHistory = const [];
@@ -64,6 +65,8 @@ class FinanceProvider extends ChangeNotifier {
   bool get isAuthenticated => _currentUser != null;
   String get displayCurrency => _displayCurrency;
   bool get hideBalance => _hideBalance;
+  ThemeMode get themeMode => _themeMode;
+  bool get isDarkMode => _themeMode == ThemeMode.dark;
 
   FxRateSnapshot get fxRates => _fxRates;
   List<FxRate> get fxHistory => _fxHistory;
@@ -89,6 +92,7 @@ class FinanceProvider extends ChangeNotifier {
     try {
       _hideBalance = await _sessionStorage.getHideBalance();
       _displayCurrency = await _sessionStorage.getDisplayCurrency();
+      _themeMode = await _sessionStorage.getThemeMode();
       final userId = await _sessionStorage.getActiveUserId();
 
       if (userId != null) {
@@ -235,6 +239,17 @@ class FinanceProvider extends ChangeNotifier {
     _hideBalance = !_hideBalance;
     notifyListeners();
     await _sessionStorage.setHideBalance(_hideBalance);
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    if (_themeMode == mode) return;
+    _themeMode = mode;
+    notifyListeners();
+    await _sessionStorage.setThemeMode(mode);
+  }
+
+  Future<void> toggleDarkMode(bool enabled) async {
+    await setThemeMode(enabled ? ThemeMode.dark : ThemeMode.light);
   }
 
   Future<void> updateAntThreshold(double thresholdUsd) async {

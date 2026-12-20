@@ -155,13 +155,16 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
       body: Form(
         key: _formKey,
         child: ListView(
+          physics: const BouncingScrollPhysics(
+            parent: AlwaysScrollableScrollPhysics(),
+          ),
           padding: const EdgeInsets.fromLTRB(18, 8, 18, 36),
           children: [
             // Por pagar vs Por cobrar
             Container(
               padding: const EdgeInsets.all(4),
               decoration: BoxDecoration(
-                color: KaudalColors.surfaceMuted,
+                color: context.kdSurfaceMuted,
                 borderRadius: BorderRadius.circular(16),
               ),
               child: Row(
@@ -391,24 +394,24 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: KaudalColors.white,
+                  color: context.kdCard,
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: KaudalColors.border),
+                  border: Border.all(color: context.kdBorder),
                 ),
-                child: const Text(
+                child: Text(
                   'Ingresa el monto total y la cantidad de cuotas para generar el calendario automáticamente.',
                   style: TextStyle(
                     fontSize: 13,
-                    color: KaudalColors.textSecondary,
+                    color: context.kdTextSecondary,
                   ),
                 ),
               )
             else
               Container(
                 decoration: BoxDecoration(
-                  color: KaudalColors.white,
+                  color: context.kdCard,
                   borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: KaudalColors.border),
+                  border: Border.all(color: context.kdBorder),
                 ),
                 child: Column(
                   children: [
@@ -418,7 +421,7 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
                         dense: true,
                         leading: CircleAvatar(
                           radius: 15,
-                          backgroundColor: KaudalColors.electricBlueSoft,
+                          backgroundColor: context.kdPrimarySoft,
                           child: Text(
                             '${_preview[i].number}',
                             style: const TextStyle(
@@ -433,10 +436,10 @@ class _DebtFormScreenState extends State<DebtFormScreen> {
                             _preview[i].amount,
                             _currency,
                           ),
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontWeight: FontWeight.w700,
                             fontSize: 14,
-                            color: KaudalColors.navy,
+                            color: context.kdTextPrimary,
                           ),
                         ),
                         subtitle: Text(
@@ -513,7 +516,7 @@ class _DirectionOption extends StatelessWidget {
           style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w700,
-            color: selected ? KaudalColors.white : KaudalColors.textSecondary,
+            color: selected ? KaudalColors.white : context.kdTextSecondary,
           ),
         ),
       ),

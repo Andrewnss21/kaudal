@@ -27,16 +27,20 @@ class DonutBalanceChart extends StatelessWidget {
       width: size,
       height: size,
       child: CustomPaint(
-        painter: _DonutPainter(slices: slices),
+        painter: _DonutPainter(
+          slices: slices,
+          trackColor: context.kdSurfaceMuted,
+        ),
       ),
     );
   }
 }
 
 class _DonutPainter extends CustomPainter {
-  _DonutPainter({required this.slices});
+  _DonutPainter({required this.slices, required this.trackColor});
 
   final List<DonutSlice> slices;
+  final Color trackColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -46,7 +50,7 @@ class _DonutPainter extends CustomPainter {
     final rect = Rect.fromCircle(center: center, radius: radius);
 
     final trackPaint = Paint()
-      ..color = KaudalColors.surfaceMuted
+      ..color = trackColor
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth;
     canvas.drawCircle(center, radius, trackPaint);
@@ -71,5 +75,5 @@ class _DonutPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _DonutPainter oldDelegate) =>
-      oldDelegate.slices != slices;
+      oldDelegate.slices != slices || oldDelegate.trackColor != trackColor;
 }

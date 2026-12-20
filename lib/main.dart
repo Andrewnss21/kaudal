@@ -3,8 +3,8 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:provider/provider.dart';
 
+import 'core/theme/app_theme.dart';
 import 'core/theme/kaudal_colors.dart';
-import 'core/theme/kaudal_theme.dart';
 import 'data/local/session_storage.dart';
 import 'data/repositories/sqlite_finance_repository.dart';
 import 'presentation/providers/finance_provider.dart';
@@ -28,22 +28,30 @@ class KaudalApp extends StatelessWidget {
         repository: SqliteFinanceRepository(),
         sessionStorage: SessionStorage(),
       )..bootstrap(),
-      child: MaterialApp(
-        title: 'Kaudal',
-        debugShowCheckedModeBanner: false,
-        theme: KaudalTheme.light,
-        locale: const Locale('es', 'VE'),
-        supportedLocales: const [
-          Locale('es', 'VE'),
-          Locale('es'),
-          Locale('en', 'US'),
-        ],
-        localizationsDelegates: const [
-          GlobalMaterialLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-        ],
-        home: const _AuthGate(),
+      child: Consumer<FinanceProvider>(
+        builder: (context, provider, _) {
+          return MaterialApp(
+            title: 'Kaudal',
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.lightTheme,
+            darkTheme: AppTheme.darkTheme,
+            themeMode: provider.themeMode,
+            themeAnimationDuration: const Duration(milliseconds: 220),
+            themeAnimationCurve: Curves.easeOutCubic,
+            locale: const Locale('es', 'VE'),
+            supportedLocales: const [
+              Locale('es', 'VE'),
+              Locale('es'),
+              Locale('en', 'US'),
+            ],
+            localizationsDelegates: const [
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            home: const _AuthGate(),
+          );
+        },
       ),
     );
   }
@@ -63,7 +71,7 @@ class _AuthGate extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              KaudalLogo(darkSurface: true, size: 36),
+              KaudalLogo(darkSurface: true, size: 44),
               SizedBox(height: 20),
               SizedBox(
                 width: 24,

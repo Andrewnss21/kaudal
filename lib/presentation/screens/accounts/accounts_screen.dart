@@ -99,15 +99,18 @@ class _AccountsScreenState extends State<AccountsScreen> {
         child: const Icon(Icons.add_rounded, size: 28),
       ),
       body: ListView(
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
         padding: const EdgeInsets.fromLTRB(18, 8, 18, 96),
         children: [
           // Segmentador Todas | Bolívares | Dólares | USDT
           Container(
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
-              color: KaudalColors.surfaceMuted,
+              color: context.kdSurfaceMuted,
               borderRadius: BorderRadius.circular(26),
-              border: Border.all(color: KaudalColors.border),
+              border: Border.all(color: context.kdBorder),
             ),
             child: Row(
               children: [
@@ -140,9 +143,9 @@ class _AccountsScreenState extends State<AccountsScreen> {
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
-              color: KaudalColors.white,
+              color: context.kdCard,
               borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: KaudalColors.border),
+              border: Border.all(color: context.kdBorder),
             ),
             child: Column(
               children: [
@@ -156,10 +159,10 @@ class _AccountsScreenState extends State<AccountsScreen> {
                         children: [
                           Row(
                             children: [
-                              const Text(
+                              Text(
                                 'Balance total',
                                 style: TextStyle(
-                                  color: KaudalColors.textSecondary,
+                                  color: context.kdTextSecondary,
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -172,7 +175,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
                                       ? Icons.visibility_off_outlined
                                       : Icons.visibility_outlined,
                                   size: 17,
-                                  color: KaudalColors.textMuted,
+                                  color: context.kdTextMuted,
                                 ),
                               ),
                             ],
@@ -180,21 +183,21 @@ class _AccountsScreenState extends State<AccountsScreen> {
                           const SizedBox(height: 6),
                           Text(
                             primaryAmountText,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 26,
                               fontWeight: FontWeight.w800,
-                              color: KaudalColors.navy,
+                              color: context.kdTextPrimary,
                               letterSpacing: -0.7,
-                              fontFeatures: [FontFeature.tabularFigures()],
+                              fontFeatures: const [FontFeature.tabularFigures()],
                             ),
                           ),
                           if (secondaryEquivText != null) ...[
                             const SizedBox(height: 2),
                             Text(
                               secondaryEquivText,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 13,
-                                color: KaudalColors.textMuted,
+                                color: context.kdTextMuted,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -240,9 +243,9 @@ class _AccountsScreenState extends State<AccountsScreen> {
 
           Container(
             decoration: BoxDecoration(
-              color: KaudalColors.white,
+              color: context.kdCard,
               borderRadius: BorderRadius.circular(22),
-              border: Border.all(color: KaudalColors.border),
+              border: Border.all(color: context.kdBorder),
             ),
             child: Column(
               children: [
@@ -283,17 +286,8 @@ class _FilterPill extends StatelessWidget {
           duration: const Duration(milliseconds: 160),
           padding: const EdgeInsets.symmetric(vertical: 10),
           decoration: BoxDecoration(
-            color: selected ? KaudalColors.white : Colors.transparent,
+            color: selected ? context.kdCard : Colors.transparent,
             borderRadius: BorderRadius.circular(22),
-            boxShadow: selected
-                ? [
-                    BoxShadow(
-                      color: KaudalColors.navy.withValues(alpha: 0.06),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
           ),
           alignment: Alignment.center,
           child: Text(
@@ -301,7 +295,7 @@ class _FilterPill extends StatelessWidget {
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: selected ? KaudalColors.navy : KaudalColors.textMuted,
+              color: selected ? context.kdTextPrimary : context.kdTextMuted,
             ),
           ),
         ),
@@ -347,10 +341,10 @@ class _AccountRow extends StatelessWidget {
               children: [
                 Text(
                   '${summary.accountName} (${summary.currency.toLowerCase()})',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
-                    color: KaudalColors.navy,
+                    color: context.kdTextPrimary,
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -362,10 +356,10 @@ class _AccountRow extends StatelessWidget {
                           hidden: hideBalance,
                         )
                       : '${KaudalFormatters.formatMoney(summary.nativeBalance, summary.currency, hidden: hideBalance)}  ≈  ${KaudalFormatters.formatMoney(summary.usdEquivalent, 'USD', hidden: hideBalance)}',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 13,
-                    color: KaudalColors.textSecondary,
-                    fontFeatures: [FontFeature.tabularFigures()],
+                    color: context.kdTextSecondary,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
@@ -374,7 +368,7 @@ class _AccountRow extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
-              color: KaudalColors.surfaceMuted,
+              color: context.kdSurfaceMuted,
               borderRadius: BorderRadius.circular(12),
             ),
             child: Text(

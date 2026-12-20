@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -9,6 +10,7 @@ import '../../providers/finance_provider.dart';
 import '../../widgets/empty_state_card.dart';
 import 'debt_detail_sheet.dart';
 import 'debt_form_screen.dart';
+import 'pocket_detail_screen.dart';
 import 'pocket_form_sheet.dart';
 
 /// Centro de planificación financiera de Kaudal:
@@ -16,9 +18,14 @@ import 'pocket_form_sheet.dart';
 /// 1 -> Bolsillos de ahorro con barra de progreso
 /// 2 -> Radar de Gastos Hormiga (7 y 30 días)
 class PlanScreen extends StatefulWidget {
-  const PlanScreen({super.key, this.initialTabIndex = 0});
+  const PlanScreen({
+    super.key,
+    this.initialTabIndex = 0,
+    this.tabIndexListenable,
+  });
 
   final int initialTabIndex;
+  final ValueListenable<int>? tabIndexListenable;
 
   @override
   State<PlanScreen> createState() => _PlanScreenState();
@@ -32,12 +39,31 @@ class _PlanScreenState extends State<PlanScreen> {
   @override
   void initState() {
     super.initState();
-    _sectionIndex = widget.initialTabIndex.clamp(0, 2);
+    _sectionIndex =
+        (widget.tabIndexListenable?.value ?? widget.initialTabIndex).clamp(0, 2);
+    widget.tabIndexListenable?.addListener(_onExternalTabChanged);
+  }
+
+  void _onExternalTabChanged() {
+    final next = widget.tabIndexListenable?.value.clamp(0, 2) ?? 0;
+    if (_sectionIndex != next && mounted) {
+      setState(() => _sectionIndex = next);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.tabIndexListenable?.removeListener(_onExternalTabChanged);
+    super.dispose();
   }
 
   @override
   void didUpdateWidget(covariant PlanScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.tabIndexListenable != widget.tabIndexListenable) {
+      oldWidget.tabIndexListenable?.removeListener(_onExternalTabChanged);
+      widget.tabIndexListenable?.addListener(_onExternalTabChanged);
+    }
     if (oldWidget.initialTabIndex != widget.initialTabIndex) {
       setState(() => _sectionIndex = widget.initialTabIndex.clamp(0, 2));
     }
@@ -107,9 +133,9 @@ class _PlanScreenState extends State<PlanScreen> {
             child: Container(
               padding: const EdgeInsets.all(4),
               decoration: BoxDecoration(
-                color: KaudalColors.surfaceMuted,
+                color: context.kdSurfaceMuted,
                 borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: KaudalColors.border),
+                border: Border.all(color: context.kdBorder),
               ),
               child: Row(
                 children: [
@@ -157,7 +183,10 @@ class _PlanScreenState extends State<PlanScreen> {
         provider.convertUsdToDisplay(provider.totalReceivablesUsd);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 4, 18, 100),
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      ),
+      padding: const EdgeInsets.fromLTRB(18, 4, 18, 124),
       children: [
         Row(
           children: [
@@ -273,9 +302,9 @@ class _PlanScreenState extends State<PlanScreen> {
                 child: Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: KaudalColors.white,
+                    color: context.kdCard,
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: KaudalColors.border),
+                    border: Border.all(color: context.kdBorder),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -310,11 +339,11 @@ class _PlanScreenState extends State<PlanScreen> {
                           ),
                           const Spacer(),
                           if (debt.isSettled)
-                            const Chip(
+                            Chip(
                               visualDensity: VisualDensity.compact,
-                              label: Text('Saldada'),
-                              backgroundColor: KaudalColors.emeraldSoft,
-                              labelStyle: TextStyle(
+                              label: const Text('Saldada'),
+                              backgroundColor: context.kdEmeraldSoft,
+                              labelStyle: const TextStyle(
                                 color: KaudalColors.emerald,
                                 fontWeight: FontWeight.w800,
                                 fontSize: 11,
@@ -323,10 +352,10 @@ class _PlanScreenState extends State<PlanScreen> {
                           else
                             Text(
                               '$paidCount/${insts.length} cuotas',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
-                                color: KaudalColors.navy,
+                                color: context.kdTextPrimary,
                               ),
                             ),
                         ],
@@ -340,17 +369,17 @@ class _PlanScreenState extends State<PlanScreen> {
                               children: [
                                 Text(
                                   debt.title,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w700,
-                                    color: KaudalColors.navy,
+                                    color: context.kdTextPrimary,
                                   ),
                                 ),
                                 Text(
                                   debt.counterparty,
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 13,
-                                    color: KaudalColors.textSecondary,
+                                    color: context.kdTextSecondary,
                                   ),
                                 ),
                               ],
@@ -365,18 +394,20 @@ class _PlanScreenState extends State<PlanScreen> {
                                   debt.currency,
                                   hidden: provider.hideBalance,
                                 ),
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 17,
                                   fontWeight: FontWeight.w800,
-                                  color: KaudalColors.navy,
-                                  fontFeatures: [FontFeature.tabularFigures()],
+                                  color: context.kdTextPrimary,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
                                 ),
                               ),
                               Text(
                                 'de ${KaudalFormatters.formatMoney(debt.totalAmount, debt.currency, hidden: provider.hideBalance)}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 11,
-                                  color: KaudalColors.textMuted,
+                                  color: context.kdTextMuted,
                                 ),
                               ),
                             ],
@@ -389,7 +420,7 @@ class _PlanScreenState extends State<PlanScreen> {
                         child: LinearProgressIndicator(
                           value: debt.progress,
                           minHeight: 7,
-                          backgroundColor: KaudalColors.surfaceMuted,
+                          backgroundColor: context.kdSurfaceMuted,
                           valueColor: AlwaysStoppedAnimation<Color>(
                             debt.isSettled ? KaudalColors.emerald : badgeColor,
                           ),
@@ -434,7 +465,10 @@ class _PlanScreenState extends State<PlanScreen> {
     final pockets = provider.pockets;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 4, 18, 100),
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      ),
+      padding: const EdgeInsets.fromLTRB(18, 4, 18, 124),
       children: [
         FilledButton.icon(
           onPressed: () => showPocketFormSheet(context),
@@ -455,13 +489,20 @@ class _PlanScreenState extends State<PlanScreen> {
           ...pockets.map((pocket) {
             final color = parseHexColor(pocket.colorHex);
             final pct = (pocket.progress * 100).round();
-            return Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(16),
+            return InkWell(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => PocketDetailScreen(pocketId: pocket.id),
+                ),
+              ),
+              borderRadius: BorderRadius.circular(20),
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: KaudalColors.white,
+                color: context.kdCard,
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: KaudalColors.border),
+                border: Border.all(color: context.kdBorder),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -484,17 +525,17 @@ class _PlanScreenState extends State<PlanScreen> {
                           children: [
                             Text(
                               pocket.name,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,
-                                color: KaudalColors.navy,
+                                color: context.kdTextPrimary,
                               ),
                             ),
                             Text(
                               'Meta: ${KaudalFormatters.formatMoney(pocket.targetAmount, pocket.currency, hidden: provider.hideBalance)}',
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 12,
-                                color: KaudalColors.textMuted,
+                                color: context.kdTextMuted,
                               ),
                             ),
                           ],
@@ -532,11 +573,11 @@ class _PlanScreenState extends State<PlanScreen> {
                       pocket.currency,
                       hidden: provider.hideBalance,
                     ),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.w800,
-                      color: KaudalColors.navy,
-                      fontFeatures: [FontFeature.tabularFigures()],
+                      color: context.kdTextPrimary,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -545,7 +586,7 @@ class _PlanScreenState extends State<PlanScreen> {
                     child: LinearProgressIndicator(
                       value: pocket.progress,
                       minHeight: 8,
-                      backgroundColor: KaudalColors.surfaceMuted,
+                      backgroundColor: context.kdSurfaceMuted,
                       valueColor: AlwaysStoppedAnimation<Color>(color),
                     ),
                   ),
@@ -574,10 +615,11 @@ class _PlanScreenState extends State<PlanScreen> {
                             minimumSize: const Size.fromHeight(40),
                             backgroundColor: color,
                           ),
-                          onPressed: () => showPocketAdjustDialog(
-                            context,
-                            pocket: pocket,
-                            isDeposit: true,
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  PocketDetailScreen(pocketId: pocket.id),
+                            ),
                           ),
                           child: const Text('+ Aportar'),
                         ),
@@ -586,6 +628,7 @@ class _PlanScreenState extends State<PlanScreen> {
                   ),
                 ],
               ),
+            ),
             );
           }),
       ],
@@ -600,14 +643,20 @@ class _PlanScreenState extends State<PlanScreen> {
         provider.convertUsdToDisplay(report.projectedAnnualUsd);
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(18, 4, 18, 100),
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      ),
+      padding: const EdgeInsets.fromLTRB(18, 4, 18, 124),
       children: [
         // Hero card del Radar Hormiga
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
-            color: KaudalColors.navy,
+            color: context.isDarkMode ? KaudalColors.darkSurface : KaudalColors.navy,
             borderRadius: BorderRadius.circular(24),
+            border: context.isDarkMode
+                ? Border.all(color: KaudalColors.darkBorder)
+                : null,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -711,14 +760,14 @@ class _PlanScreenState extends State<PlanScreen> {
               margin: const EdgeInsets.only(bottom: 10),
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: KaudalColors.white,
+                color: context.kdCard,
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: KaudalColors.border),
+                border: Border.all(color: context.kdBorder),
               ),
               child: Row(
                 children: [
                   CircleAvatar(
-                    backgroundColor: KaudalColors.amberSoft,
+                    backgroundColor: context.kdAmberSoft,
                     child: Text(
                       '${group.count}x',
                       style: const TextStyle(
@@ -735,17 +784,17 @@ class _PlanScreenState extends State<PlanScreen> {
                       children: [
                         Text(
                           group.label,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontWeight: FontWeight.w700,
                             fontSize: 15,
-                            color: KaudalColors.navy,
+                            color: context.kdTextPrimary,
                           ),
                         ),
                         Text(
                           '${group.category} · Promedio ${KaudalFormatters.formatMoney(group.averageUsd, 'USD')}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
-                            color: KaudalColors.textMuted,
+                            color: context.kdTextMuted,
                           ),
                         ),
                       ],
@@ -795,7 +844,7 @@ class _SegmentButton extends StatelessWidget {
           duration: const Duration(milliseconds: 160),
           padding: const EdgeInsets.symmetric(vertical: 10),
           decoration: BoxDecoration(
-            color: selected ? KaudalColors.white : Colors.transparent,
+            color: selected ? context.kdCard : Colors.transparent,
             borderRadius: BorderRadius.circular(20),
           ),
           alignment: Alignment.center,
@@ -806,7 +855,7 @@ class _SegmentButton extends StatelessWidget {
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
-              color: selected ? KaudalColors.navy : KaudalColors.textMuted,
+              color: selected ? context.kdTextPrimary : context.kdTextMuted,
             ),
           ),
         ),
@@ -840,10 +889,10 @@ class _SummaryMetricCard extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: KaudalColors.white,
+          color: context.kdCard,
           borderRadius: BorderRadius.circular(18),
           border: Border.all(
-            color: selected ? accent : KaudalColors.border,
+            color: selected ? accent : context.kdBorder,
             width: selected ? 1.6 : 1,
           ),
         ),
@@ -856,10 +905,10 @@ class _SummaryMetricCard extends StatelessWidget {
                 const SizedBox(width: 6),
                 Text(
                   label,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: KaudalColors.textSecondary,
+                    color: context.kdTextSecondary,
                   ),
                 ),
               ],
@@ -869,11 +918,11 @@ class _SummaryMetricCard extends StatelessWidget {
               value,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
-                color: KaudalColors.navy,
-                fontFeatures: [FontFeature.tabularFigures()],
+                color: context.kdTextPrimary,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
           ],

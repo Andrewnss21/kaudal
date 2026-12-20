@@ -75,13 +75,21 @@ class _BackupExportScreenState extends State<BackupExportScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Respaldo y Exportación')),
       body: ListView(
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
         padding: const EdgeInsets.fromLTRB(18, 10, 18, 36),
         children: [
           Container(
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
-              color: KaudalColors.navy,
+              color: context.isDarkMode
+                  ? KaudalColors.darkSurface
+                  : KaudalColors.navy,
               borderRadius: BorderRadius.circular(22),
+              border: context.isDarkMode
+                  ? Border.all(color: KaudalColors.darkBorder)
+                  : null,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -136,7 +144,7 @@ class _BackupExportScreenState extends State<BackupExportScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: KaudalColors.white,
+                color: context.kdCard,
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(color: KaudalColors.electricBlue),
               ),
@@ -154,9 +162,9 @@ class _BackupExportScreenState extends State<BackupExportScreen> {
                       Expanded(
                         child: Text(
                           _lastExport!.fileName,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontWeight: FontWeight.w700,
-                            color: KaudalColors.navy,
+                            color: context.kdTextPrimary,
                           ),
                         ),
                       ),
@@ -181,9 +189,9 @@ class _BackupExportScreenState extends State<BackupExportScreen> {
                   const SizedBox(height: 4),
                   Text(
                     'Ruta: ${_lastExport!.filePath}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11,
-                      color: KaudalColors.textMuted,
+                      color: context.kdTextMuted,
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -191,17 +199,17 @@ class _BackupExportScreenState extends State<BackupExportScreen> {
                     width: double.infinity,
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: KaudalColors.surfaceMuted,
+                      color: context.kdSurfaceMuted,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Text(
                       _lastExport!.content.length > 420
                           ? '${_lastExport!.content.substring(0, 420)}...'
                           : _lastExport!.content,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: 'monospace',
                         fontSize: 11,
-                        color: KaudalColors.navy,
+                        color: context.kdTextPrimary,
                       ),
                     ),
                   ),
@@ -271,9 +279,9 @@ class _ExportOptionCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: KaudalColors.white,
+        color: context.kdCard,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: KaudalColors.border),
+        border: Border.all(color: context.kdBorder),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -293,10 +301,10 @@ class _ExportOptionCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   title,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
-                    color: KaudalColors.navy,
+                    color: context.kdTextPrimary,
                   ),
                 ),
               ),

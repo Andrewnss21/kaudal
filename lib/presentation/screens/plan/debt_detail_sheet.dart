@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/kaudal_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/validators.dart';
@@ -13,7 +14,8 @@ Future<void> showDebtDetailSheet(BuildContext context, String debtId) {
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: KaudalColors.white,
+    barrierColor: AppTheme.sheetBarrierColor,
+    backgroundColor: context.kdCard,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
@@ -181,6 +183,7 @@ class _DebtDetailSheet extends StatelessWidget {
       builder: (ctx, scrollController) {
         return ListView(
           controller: scrollController,
+          physics: const BouncingScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
           children: [
             Center(
@@ -273,9 +276,9 @@ class _DebtDetailSheet extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: KaudalColors.surface,
+                color: context.kdScaffold,
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: KaudalColors.border),
+                border: Border.all(color: context.kdBorder),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -286,11 +289,11 @@ class _DebtDetailSheet extends StatelessWidget {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
+                          Text(
                             'Saldo restante',
                             style: TextStyle(
                               fontSize: 12,
-                              color: KaudalColors.textMuted,
+                              color: context.kdTextMuted,
                             ),
                           ),
                           const SizedBox(height: 2),
@@ -299,11 +302,13 @@ class _DebtDetailSheet extends StatelessWidget {
                               debt.remainingAmount,
                               debt.currency,
                             ),
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 24,
                               fontWeight: FontWeight.w800,
-                              color: KaudalColors.navy,
-                              fontFeatures: [FontFeature.tabularFigures()],
+                              color: context.kdTextPrimary,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
                             ),
                           ),
                         ],
@@ -311,20 +316,20 @@ class _DebtDetailSheet extends StatelessWidget {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          const Text(
+                          Text(
                             'Abonado / Total',
                             style: TextStyle(
                               fontSize: 12,
-                              color: KaudalColors.textMuted,
+                              color: context.kdTextMuted,
                             ),
                           ),
                           const SizedBox(height: 2),
                           Text(
                             '${KaudalFormatters.formatMoney(debt.paidAmount, debt.currency)} / ${KaudalFormatters.formatMoney(debt.totalAmount, debt.currency)}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
-                              color: KaudalColors.textSecondary,
+                              color: context.kdTextSecondary,
                             ),
                           ),
                         ],
@@ -337,7 +342,7 @@ class _DebtDetailSheet extends StatelessWidget {
                     child: LinearProgressIndicator(
                       value: debt.progress,
                       minHeight: 9,
-                      backgroundColor: KaudalColors.border,
+                      backgroundColor: context.kdBorder,
                       valueColor: AlwaysStoppedAnimation<Color>(
                         debt.isSettled ? KaudalColors.emerald : accent,
                       ),
@@ -366,15 +371,15 @@ class _DebtDetailSheet extends StatelessWidget {
                 margin: const EdgeInsets.only(bottom: 8),
                 decoration: BoxDecoration(
                   color: inst.isPaid
-                      ? KaudalColors.emeraldSoft.withValues(alpha: 0.45)
-                      : KaudalColors.white,
+                      ? context.kdEmeraldSoft
+                      : context.kdCard,
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(
                     color: inst.isOverdue
                         ? KaudalColors.rose
                         : (inst.isPaid
                             ? KaudalColors.emerald.withValues(alpha: 0.4)
-                            : KaudalColors.border),
+                            : context.kdBorder),
                   ),
                 ),
                 child: ListTile(
@@ -401,7 +406,7 @@ class _DebtDetailSheet extends StatelessWidget {
                       fontSize: 14,
                       decoration:
                           inst.isPaid ? TextDecoration.lineThrough : null,
-                      color: KaudalColors.navy,
+                      color: context.kdTextPrimary,
                     ),
                   ),
                   subtitle: Text(
@@ -414,7 +419,7 @@ class _DebtDetailSheet extends StatelessWidget {
                       fontSize: 12,
                       color: inst.isOverdue
                           ? KaudalColors.rose
-                          : KaudalColors.textSecondary,
+                          : context.kdTextSecondary,
                     ),
                   ),
                   trailing: IconButton(
@@ -441,10 +446,10 @@ class _DebtDetailSheet extends StatelessWidget {
                 (pay) => ListTile(
                   dense: true,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 6),
-                  leading: const CircleAvatar(
+                  leading: CircleAvatar(
                     radius: 16,
-                    backgroundColor: KaudalColors.emeraldSoft,
-                    child: Icon(
+                    backgroundColor: context.kdEmeraldSoft,
+                    child: const Icon(
                       Icons.check_rounded,
                       size: 16,
                       color: KaudalColors.emerald,

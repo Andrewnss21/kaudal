@@ -1,23 +1,35 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/constants/categories.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/kaudal_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../domain/entities/finance_transaction.dart';
 import '../../providers/finance_provider.dart';
 import '../../widgets/empty_state_card.dart';
-import '../calculator/fx_calculator_screen.dart';
+import '../../widgets/magpie_weekly_bar_chart.dart';
+import '../../widgets/magpie_widgets.dart';
 import '../menu/backup_export_screen.dart';
 import 'transaction_form_sheet.dart';
 
+enum _ActivityFilterMode { all, income, expense }
+
+/// Pantalla de Actividad / Movimientos inspirada en Magpie:
+/// - Toggle segmentado (`Ingresos` / `Egresos` / `Todos`).
+/// - Cifra tabular prominente y gráfico semanal de barras cápsula.
+/// - Búsqueda, filtros en bottom sheet con manija y historial editable sin fricción.
 class TransactionsScreen extends StatefulWidget {
   const TransactionsScreen({
     super.key,
     this.initialTypeFilter,
+    this.embeddedInShell = false,
   });
 
   final TransactionType? initialTypeFilter;
+  final bool embeddedInShell;
 
   @override
   State<TransactionsScreen> createState() => _TransactionsScreenState();
@@ -26,15 +38,18 @@ class TransactionsScreen extends StatefulWidget {
 class _TransactionsScreenState extends State<TransactionsScreen> {
   final _searchController = TextEditingController();
   DateTime _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month);
-  TransactionType? _typeFilter;
+  late _ActivityFilterMode _mode;
   String? _currencyFilter;
   bool _onlyAntFilter = false;
-  bool _groupByDay = true;
 
   @override
   void initState() {
     super.initState();
-    _typeFilter = widget.initialTypeFilter;
+    _mode = switch (widget.initialTypeFilter) {
+      TransactionType.income => _ActivityFilterMode.income,
+      TransactionType.expense => _ActivityFilterMode.expense,
+      null => _ActivityFilterMode.all,
+    };
   }
 
   @override
@@ -45,73 +60,37 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 
   void _changeMonth(int delta) {
     setState(() {
-      _selectedMonth = DateTime(_selectedMonth.year, _selectedMonth.month + delta);
+      _selectedMonth =
+          DateTime(_selectedMonth.year, _selectedMonth.month + delta);
     });
   }
 
   void _openFilterSheet() {
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: KaudalColors.white,
+      barrierColor: AppTheme.sheetBarrierColor,
+      backgroundColor: context.kdCard,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
             return Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  const MagpieSheetHandle(),
                   Text(
                     'Filtrar movimientos',
-                    style: Theme.of(context).textTheme.titleLarge,
+                    style: Theme.of(ctx).textTheme.titleLarge,
                   ),
                   const SizedBox(height: 16),
-                  const Text(
-                    'Tipo',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('Todos'),
-                        selected: _typeFilter == null,
-                        onSelected: (_) {
-                          setModalState(() => _typeFilter = null);
-                          setState(() {});
-                        },
-                      ),
-                      ChoiceChip(
-                        label: const Text('Ingresos'),
-                        selected: _typeFilter == TransactionType.income,
-                        onSelected: (_) {
-                          setModalState(
-                            () => _typeFilter = TransactionType.income,
-                          );
-                          setState(() {});
-                        },
-                      ),
-                      ChoiceChip(
-                        label: const Text('Egresos'),
-                        selected: _typeFilter == TransactionType.expense,
-                        onSelected: (_) {
-                          setModalState(
-                            () => _typeFilter = TransactionType.expense,
-                          );
-                          setState(() {});
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
+                  Text(
                     'Moneda',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                    style: Theme.of(ctx).textTheme.labelLarge,
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -136,17 +115,18 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   SwitchListTile.adaptive(
                     contentPadding: EdgeInsets.zero,
                     value: _onlyAntFilter,
+                    activeTrackColor: KaudalColors.electricBlue,
                     title: const Text('Solo gastos hormiga'),
                     onChanged: (val) {
                       setModalState(() => _onlyAntFilter = val);
                       setState(() {});
                     },
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   FilledButton(
                     onPressed: () => Navigator.of(ctx).pop(),
                     child: const Text('Aplicar filtros'),
@@ -165,11 +145,14 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     final provider = context.watch<FinanceProvider>();
     final query = _searchController.text.trim().toLowerCase();
 
-    final monthTransactions = provider.transactions.where((tx) {
-      final sameMonth = tx.occurredAt.year == _selectedMonth.year &&
+    final monthBase = provider.transactions.where((tx) {
+      return tx.occurredAt.year == _selectedMonth.year &&
           tx.occurredAt.month == _selectedMonth.month;
-      if (!sameMonth) return false;
-      if (_typeFilter != null && tx.type != _typeFilter) return false;
+    }).toList();
+
+    final filtered = monthBase.where((tx) {
+      if (_mode == _ActivityFilterMode.income && !tx.isIncome) return false;
+      if (_mode == _ActivityFilterMode.expense && !tx.isExpense) return false;
       if (_currencyFilter != null &&
           tx.currency.toUpperCase() != _currencyFilter) {
         return false;
@@ -191,30 +174,231 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     final expenseDisplay = provider.convertUsdToDisplay(
       provider.monthlyExpenseUsd(_selectedMonth),
     );
-    final hasActiveFilters =
-        _typeFilter != null || _currencyFilter != null || _onlyAntFilter;
+    final heroAmount = switch (_mode) {
+      _ActivityFilterMode.income => incomeDisplay,
+      _ActivityFilterMode.expense => expenseDisplay,
+      _ActivityFilterMode.all => incomeDisplay - expenseDisplay,
+    };
+    final heroCaption = switch (_mode) {
+      _ActivityFilterMode.income => 'Ingresos de ${KaudalFormatters.formatMonthYear(_selectedMonth)}',
+      _ActivityFilterMode.expense => 'Egresos de ${KaudalFormatters.formatMonthYear(_selectedMonth)}',
+      _ActivityFilterMode.all => 'Balance neto de ${KaudalFormatters.formatMonthYear(_selectedMonth)}',
+    };
+
+    // Serie semanal Lun–Dom para el gráfico estilo Magpie
+    const dayLabels = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+    final dayBuckets = List<double>.filled(7, 0.0);
+    for (final tx in filtered) {
+      final weekdayIdx = (tx.occurredAt.weekday - 1).clamp(0, 6);
+      dayBuckets[weekdayIdx] += provider.convertUsdToDisplay(tx.amountUsd);
+    }
+    final peakValue = dayBuckets.reduce(math.max);
+    final barPoints = List<WeeklyBarPoint>.generate(
+      7,
+      (i) => WeeklyBarPoint(label: dayLabels[i], value: dayBuckets[i]),
+    );
+    final chartAccent = switch (_mode) {
+      _ActivityFilterMode.income => KaudalColors.emerald,
+      _ActivityFilterMode.expense =>
+        context.isDarkMode ? KaudalColors.electricBlue : KaudalColors.navy,
+      _ActivityFilterMode.all => KaudalColors.electricBlue,
+    };
+
+    final hasExtraFilters = _currencyFilter != null || _onlyAntFilter;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Movimientos'),
+        automaticallyImplyLeading: !widget.embeddedInShell,
+        title: const Text('Actividad'),
         actions: [
           IconButton(
+            tooltip: 'Registrar movimiento',
+            onPressed: () => showTransactionFormSheet(
+              context,
+              initialType: _mode == _ActivityFilterMode.income
+                  ? TransactionType.income
+                  : TransactionType.expense,
+            ),
+            icon: const Icon(Icons.add_circle_outline_rounded),
+          ),
+          IconButton(
             tooltip: 'Exportar respaldo',
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const BackupExportScreen(),
-                ),
-              );
-            },
-            icon: const Icon(Icons.download_rounded),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const BackupExportScreen(),
+              ),
+            ),
+            icon: const Icon(Icons.download_outlined),
           ),
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 6, 18, 96),
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        padding: EdgeInsets.fromLTRB(
+          18,
+          6,
+          18,
+          widget.embeddedInShell ? 124 : 36,
+        ),
         children: [
-          // Búsqueda + Filtro (fiel a Rial)
+          // Toggle segmentado estilo Magpie (Todos / Ingresos / Egresos)
+          Center(
+            child: MagpieSegmentedToggle<_ActivityFilterMode>(
+              selected: _mode,
+              onChanged: (next) => setState(() => _mode = next),
+              options: const [
+                (value: _ActivityFilterMode.all, label: 'Todos'),
+                (value: _ActivityFilterMode.income, label: 'Ingresos'),
+                (value: _ActivityFilterMode.expense, label: 'Egresos'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Balance/flujo principal tabular centrado
+          Text(
+            heroCaption,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w500,
+              color: context.kdTextSecondary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            KaudalFormatters.formatMoney(
+              heroAmount,
+              provider.displayCurrency,
+              hidden: provider.hideBalance,
+            ),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 34,
+              fontWeight: FontWeight.w800,
+              color: context.kdTextPrimary,
+              letterSpacing: -1.1,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Tarjeta con gráfico semanal de barras cápsula estilo Magpie
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+            decoration: BoxDecoration(
+              color: context.kdCard,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: context.kdBorder),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _mode == _ActivityFilterMode.income
+                              ? 'Ingresos por día'
+                              : 'Flujo semanal',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: context.kdTextSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          KaudalFormatters.formatMoney(
+                            _mode == _ActivityFilterMode.income
+                                ? incomeDisplay
+                                : expenseDisplay,
+                            provider.displayCurrency,
+                            hidden: provider.hideBalance,
+                          ),
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: context.kdTextPrimary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Spacer(),
+                    InkWell(
+                      onTap: () => showTransactionFormSheet(context),
+                      borderRadius: BorderRadius.circular(20),
+                      child: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: context.isDarkMode
+                              ? KaudalColors.electricBlue
+                              : KaudalColors.navy,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.north_east_rounded,
+                          color: KaudalColors.white,
+                          size: 16,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                MagpieWeeklyBarChart(
+                  points: barPoints,
+                  accentColor: chartAccent,
+                  peakBadgeText: peakValue > 0 && !provider.hideBalance
+                      ? KaudalFormatters.formatMoney(
+                          peakValue,
+                          provider.displayCurrency,
+                        )
+                      : '',
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Selector mensual pill (< Diciembre 2026 >)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            decoration: BoxDecoration(
+              color: context.kdCard,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: context.kdBorder),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                IconButton(
+                  onPressed: () => _changeMonth(-1),
+                  icon: const Icon(Icons.chevron_left_rounded),
+                ),
+                Text(
+                  KaudalFormatters.formatMonthYear(_selectedMonth),
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: context.kdTextPrimary,
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => _changeMonth(1),
+                  icon: const Icon(Icons.chevron_right_rounded),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+
+          // Búsqueda + Filtro
           Row(
             children: [
               Expanded(
@@ -222,8 +406,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   controller: _searchController,
                   onChanged: (_) => setState(() {}),
                   decoration: InputDecoration(
-                    hintText: 'Buscar movimiento...',
-                    prefixIcon: const Icon(Icons.search_rounded),
+                    hintText: 'Buscar movimiento, cuenta o nota...',
+                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
                     suffixIcon: _searchController.text.isNotEmpty
                         ? IconButton(
                             onPressed: () {
@@ -245,21 +429,22 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   width: 48,
                   height: 48,
                   decoration: BoxDecoration(
-                    color: hasActiveFilters
+                    color: hasExtraFilters
                         ? KaudalColors.electricBlue
-                        : KaudalColors.white,
+                        : context.kdCard,
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: hasActiveFilters
+                      color: hasExtraFilters
                           ? KaudalColors.electricBlue
-                          : KaudalColors.border,
+                          : context.kdBorder,
                     ),
                   ),
                   child: Icon(
-                    Icons.filter_alt_outlined,
-                    color: hasActiveFilters
+                    Icons.tune_rounded,
+                    size: 20,
+                    color: hasExtraFilters
                         ? KaudalColors.white
-                        : KaudalColors.navy,
+                        : context.kdTextPrimary,
                   ),
                 ),
               ),
@@ -267,194 +452,54 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           ),
           const SizedBox(height: 16),
 
-          // Accesos rápidos circulares (como Rial: + Movimiento, ⇄ Calculadora)
-          Row(
-            children: [
-              _CircleQuickAction(
-                icon: Icons.add_rounded,
-                label: 'Movimiento',
-                onTap: () => showTransactionFormSheet(context),
-              ),
-              const SizedBox(width: 18),
-              _CircleQuickAction(
-                icon: Icons.swap_horiz_rounded,
-                label: 'Conversor FX',
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const FxCalculatorScreen(),
-                    ),
-                  );
-                },
-              ),
-              if (hasActiveFilters) ...[
-                const Spacer(),
-                TextButton(
-                  onPressed: () {
-                    setState(() {
-                      _typeFilter = null;
-                      _currencyFilter = null;
-                      _onlyAntFilter = false;
-                    });
-                  },
-                  child: const Text('Limpiar filtros'),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 16),
-
-          // Selector mensual pill (< Diciembre 2026 >)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            decoration: BoxDecoration(
-              color: KaudalColors.white,
-              borderRadius: BorderRadius.circular(28),
-              border: Border.all(color: KaudalColors.border),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                IconButton(
-                  onPressed: () => _changeMonth(-1),
-                  icon: const Icon(Icons.chevron_left_rounded),
-                ),
-                Text(
-                  KaudalFormatters.formatMonthYear(_selectedMonth),
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: KaudalColors.navy,
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => _changeMonth(1),
-                  icon: const Icon(Icons.chevron_right_rounded),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // Tarjetas gemelas Ingresos / Egresos
-          Row(
-            children: [
-              Expanded(
-                child: _FlowSummaryCard(
-                  label: 'Ingresos',
-                  amountText: KaudalFormatters.formatMoney(
-                    incomeDisplay,
-                    provider.displayCurrency,
-                    hidden: provider.hideBalance,
-                  ),
-                  icon: Icons.arrow_upward_rounded,
-                  accent: KaudalColors.emerald,
-                  selected: _typeFilter == TransactionType.income,
-                  onTap: () {
-                    setState(() {
-                      _typeFilter = _typeFilter == TransactionType.income
-                          ? null
-                          : TransactionType.income;
-                    });
-                  },
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _FlowSummaryCard(
-                  label: 'Egresos',
-                  amountText: KaudalFormatters.formatMoney(
-                    expenseDisplay,
-                    provider.displayCurrency,
-                    hidden: provider.hideBalance,
-                  ),
-                  icon: Icons.arrow_downward_rounded,
-                  accent: KaudalColors.rose,
-                  selected: _typeFilter == TransactionType.expense,
-                  onTap: () {
-                    setState(() {
-                      _typeFilter = _typeFilter == TransactionType.expense
-                          ? null
-                          : TransactionType.expense;
-                    });
-                  },
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-
-          // Encabezado Historial + toggle lista/fecha
           Row(
             children: [
               Text(
                 'Historial',
-                style: Theme.of(context).textTheme.titleLarge,
+                style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: KaudalColors.surfaceMuted,
+                  color: context.kdSurfaceMuted,
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
-                  '${monthTransactions.length}',
-                  style: const TextStyle(
+                  '${filtered.length}',
+                  style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color: KaudalColors.textSecondary,
+                    color: context.kdTextSecondary,
                   ),
                 ),
               ),
               const Spacer(),
-              Container(
-                padding: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  color: KaudalColors.surfaceMuted,
-                  borderRadius: BorderRadius.circular(20),
+              if (hasExtraFilters)
+                TextButton(
+                  onPressed: () {
+                    setState(() {
+                      _currencyFilter = null;
+                      _onlyAntFilter = false;
+                    });
+                  },
+                  child: const Text('Limpiar'),
                 ),
-                child: Row(
-                  children: [
-                    _MiniToggle(
-                      icon: Icons.format_list_bulleted_rounded,
-                      selected: !_groupByDay,
-                      onTap: () => setState(() => _groupByDay = false),
-                    ),
-                    _MiniToggle(
-                      icon: Icons.calendar_view_day_rounded,
-                      selected: _groupByDay,
-                      onTap: () => setState(() => _groupByDay = true),
-                    ),
-                  ],
-                ),
-              ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
 
-          if (monthTransactions.isEmpty)
+          if (filtered.isEmpty)
             EmptyStateCard(
               icon: Icons.swap_vert_rounded,
               title: 'Sin movimientos',
               subtitle:
-                  'Aquí verás todos tus ingresos y egresos registrados con su tasa histórica.',
+                  'Registra tus ingresos y egresos con el teclado integrado y conserva su tasa histórica.',
               actionLabel: 'Registrar movimiento',
               onAction: () => showTransactionFormSheet(context),
             )
-          else if (_groupByDay)
-            ..._buildGroupedList(context, monthTransactions, provider)
           else
-            ...monthTransactions.map(
-              (tx) => Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: _TransactionTile(
-                  transaction: tx,
-                  hideBalance: provider.hideBalance,
-                  onTap: () => showTransactionFormSheet(context, existing: tx),
-                ),
-              ),
-            ),
+            ..._buildGroupedList(context, filtered, provider),
         ],
       ),
     );
@@ -478,34 +523,44 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           padding: const EdgeInsets.only(top: 6, bottom: 8, left: 4),
           child: Text(
             dateLabel,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w700,
-              color: KaudalColors.textMuted,
-              letterSpacing: 0.2,
+              color: context.kdTextMuted,
             ),
           ),
         ),
       );
-      for (final tx in list) {
-        widgets.add(
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: _TransactionTile(
-              transaction: tx,
-              hideBalance: provider.hideBalance,
-              onTap: () => showTransactionFormSheet(context, existing: tx),
-            ),
+      widgets.add(
+        Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          decoration: BoxDecoration(
+            color: context.kdCard,
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: context.kdBorder),
           ),
-        );
-      }
+          child: Column(
+            children: [
+              for (int i = 0; i < list.length; i++) ...[
+                if (i > 0) const Divider(indent: 68, endIndent: 16),
+                _TransactionRow(
+                  transaction: list[i],
+                  hideBalance: provider.hideBalance,
+                  onTap: () =>
+                      showTransactionFormSheet(context, existing: list[i]),
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
     });
     return widgets;
   }
 }
 
-class _TransactionTile extends StatelessWidget {
-  const _TransactionTile({
+class _TransactionRow extends StatelessWidget {
+  const _TransactionRow({
     required this.transaction,
     required this.hideBalance,
     required this.onTap,
@@ -522,7 +577,7 @@ class _TransactionTile extends StatelessWidget {
       isIncome: transaction.isIncome,
     );
     final amountColor =
-        transaction.isIncome ? KaudalColors.emerald : KaudalColors.navy;
+        transaction.isIncome ? KaudalColors.emerald : context.kdTextPrimary;
     final signedAmount =
         transaction.isIncome ? transaction.amount : -transaction.amount;
 
@@ -536,24 +591,19 @@ class _TransactionTile extends StatelessWidget {
 
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: KaudalColors.white,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: KaudalColors.border),
-        ),
+      borderRadius: BorderRadius.circular(20),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
         child: Row(
           children: [
             Container(
-              width: 44,
-              height: 44,
+              width: 42,
+              height: 42,
               decoration: BoxDecoration(
-                color: cat.color.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(14),
+                color: context.kdSurfaceMuted,
+                shape: BoxShape.circle,
               ),
-              child: Icon(cat.icon, color: cat.color, size: 22),
+              child: Icon(cat.icon, color: cat.color, size: 20),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -569,10 +619,10 @@ class _TransactionTile extends StatelessWidget {
                               : transaction.category,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 15,
+                          style: TextStyle(
+                            fontSize: 14.5,
                             fontWeight: FontWeight.w700,
-                            color: KaudalColors.navy,
+                            color: context.kdTextPrimary,
                           ),
                         ),
                       ),
@@ -584,7 +634,7 @@ class _TransactionTile extends StatelessWidget {
                             vertical: 2,
                           ),
                           decoration: BoxDecoration(
-                            color: KaudalColors.amberSoft,
+                            color: context.kdAmberSoft,
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: const Text(
@@ -599,14 +649,14 @@ class _TransactionTile extends StatelessWidget {
                       ],
                     ],
                   ),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 2),
                   Text(
                     '${transaction.category} · ${transaction.accountName}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
-                      color: KaudalColors.textMuted,
+                      color: context.kdTextMuted,
                     ),
                   ),
                 ],
@@ -624,7 +674,7 @@ class _TransactionTile extends StatelessWidget {
                     hidden: hideBalance,
                   ),
                   style: TextStyle(
-                    fontSize: 15,
+                    fontSize: 14.5,
                     fontWeight: FontWeight.w800,
                     color: amountColor,
                     fontFeatures: const [FontFeature.tabularFigures()],
@@ -633,166 +683,15 @@ class _TransactionTile extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   secondaryEquiv,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 11,
-                    color: KaudalColors.textMuted,
-                    fontFeatures: [FontFeature.tabularFigures()],
+                    color: context.kdTextMuted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _FlowSummaryCard extends StatelessWidget {
-  const _FlowSummaryCard({
-    required this.label,
-    required this.amountText,
-    required this.icon,
-    required this.accent,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final String amountText;
-  final IconData icon;
-  final Color accent;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: KaudalColors.white,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: selected ? accent : KaudalColors.border,
-            width: selected ? 1.6 : 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 26,
-                  height: 26,
-                  decoration: BoxDecoration(
-                    color: accent,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(icon, color: KaudalColors.white, size: 15),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: KaudalColors.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Text(
-              amountText,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                color: KaudalColors.navy,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CircleQuickAction extends StatelessWidget {
-  const _CircleQuickAction({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Column(
-        children: [
-          Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              color: KaudalColors.white,
-              shape: BoxShape.circle,
-              border: Border.all(color: KaudalColors.border),
-            ),
-            child: Icon(icon, color: KaudalColors.navy, size: 22),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: KaudalColors.textSecondary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MiniToggle extends StatelessWidget {
-  const _MiniToggle({
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? KaudalColors.white : Colors.transparent,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Icon(
-          icon,
-          size: 18,
-          color: selected ? KaudalColors.navy : KaudalColors.textMuted,
         ),
       ),
     );

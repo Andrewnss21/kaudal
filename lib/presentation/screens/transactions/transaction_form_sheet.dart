@@ -1,14 +1,25 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/constants/categories.dart';
 import '../../../core/services/currency_converter.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/kaudal_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/validators.dart';
 import '../../../domain/entities/finance_transaction.dart';
+import '../../../domain/entities/fx_rate.dart';
 import '../../providers/finance_provider.dart';
+import '../../widgets/magpie_widgets.dart';
+import '../../widgets/tactile_keypad_button.dart';
 
+/// Abre el flujo completo de registro/edición estilo Magpie:
+/// 1) Ingreso de monto con visor aislado + teclado numérico ligero sin lag.
+/// 2) Pantalla de confirmación tipo recibo/resumen.
+/// 3) Pantalla de éxito animada.
 Future<void> showTransactionFormSheet(
   BuildContext context, {
   FinanceTransaction? existing,
@@ -16,25 +27,23 @@ Future<void> showTransactionFormSheet(
   double? initialAmount,
   String? initialCurrency,
 }) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    backgroundColor: KaudalColors.white,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-    ),
-    builder: (ctx) => _TransactionFormSheet(
-      existing: existing,
-      initialType: existing?.type ?? initialType,
-      initialAmount: initialAmount,
-      initialCurrency: initialCurrency,
+  return Navigator.of(context).push<void>(
+    MaterialPageRoute<void>(
+      builder: (_) => TransactionFlowScreen(
+        existing: existing,
+        initialType: existing?.type ?? initialType,
+        initialAmount: initialAmount,
+        initialCurrency: initialCurrency,
+      ),
     ),
   );
 }
 
-class _TransactionFormSheet extends StatefulWidget {
-  const _TransactionFormSheet({
+enum _FlowStep { amount, confirmation, success }
+
+class TransactionFlowScreen extends StatefulWidget {
+  const TransactionFlowScreen({
+    super.key,
     this.existing,
     required this.initialType,
     this.initialAmount,
@@ -47,22 +56,25 @@ class _TransactionFormSheet extends StatefulWidget {
   final String? initialCurrency;
 
   @override
-  State<_TransactionFormSheet> createState() => _TransactionFormSheetState();
+  State<TransactionFlowScreen> createState() => _TransactionFlowScreenState();
 }
 
-class _TransactionFormSheetState extends State<_TransactionFormSheet> {
-  final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _amountController;
-  late final TextEditingController _noteController;
-  late final TextEditingController _rateController;
+class _TransactionFlowScreenState extends State<TransactionFlowScreen> {
+  _FlowStep _step = _FlowStep.amount;
 
+  late final ValueNotifier<String> _expressionNotifier;
+  late final ValueNotifier<bool> _canContinueNotifier;
   late TransactionType _type;
   late String _currency;
   late String _category;
   late String _account;
   late DateTime _occurredAt;
-  bool _manualAnt = false;
+  late double _vesPerUsdRate;
+  late String _note;
+  late bool _manualAnt;
   bool _isSaving = false;
+
+  double _savedAmount = 0.0;
 
   @override
   void initState() {
@@ -70,37 +82,56 @@ class _TransactionFormSheetState extends State<_TransactionFormSheet> {
     final provider = context.read<FinanceProvider>();
     final ex = widget.existing;
     _type = ex?.type ?? widget.initialType;
-    _currency = (ex?.currency ?? widget.initialCurrency ?? provider.displayCurrency)
-        .toUpperCase();
+    _currency =
+        (ex?.currency ?? widget.initialCurrency ?? provider.displayCurrency)
+            .toUpperCase();
     _category = ex?.category ??
         (_type == TransactionType.income
             ? KaudalCategories.incomeCategories.first.name
             : KaudalCategories.expenseCategories.first.name);
     _account = ex?.accountName ?? 'Efectivo';
     _occurredAt = ex?.occurredAt ?? DateTime.now();
+    _vesPerUsdRate = ex?.fxRateVesPerUsd ?? provider.fxRates.usdToVes;
+    _note = ex?.note ?? '';
     _manualAnt = ex?.isAntExpense ?? false;
 
-    final startAmount = ex?.amount ?? widget.initialAmount;
-    _amountController = TextEditingController(
-      text: startAmount != null ? startAmount.toStringAsFixed(2) : '',
-    );
-    _noteController = TextEditingController(text: ex?.note ?? '');
-    final initialRate = ex?.fxRateVesPerUsd ?? provider.fxRates.usdToVes;
-    _rateController = TextEditingController(
-      text: initialRate.toStringAsFixed(2),
-    );
+    final startAmt = ex?.amount ?? widget.initialAmount;
+    final initialExpr = (startAmt != null && startAmt > 0)
+        ? (startAmt == startAmt.roundToDouble()
+            ? startAmt.toStringAsFixed(0)
+            : startAmt.toStringAsFixed(2))
+        : '0';
+    _expressionNotifier = ValueNotifier<String>(initialExpr);
+    _canContinueNotifier = ValueNotifier<bool>(_evaluate(initialExpr) > 0);
   }
 
   @override
   void dispose() {
-    _amountController.dispose();
-    _noteController.dispose();
-    _rateController.dispose();
+    _expressionNotifier.dispose();
+    _canContinueNotifier.dispose();
     super.dispose();
+  }
+
+  double _evaluate(String raw) {
+    final clean = raw.replaceAll(',', '.').trim();
+    if (clean.isEmpty) return 0.0;
+    return _evalMath(clean) ?? 0.0;
+  }
+
+  double get _evaluatedAmount => _evaluate(_expressionNotifier.value);
+
+  void _setExpression(String next) {
+    if (_expressionNotifier.value == next) return;
+    _expressionNotifier.value = next;
+    final canContinue = _evaluate(next) > 0;
+    if (_canContinueNotifier.value != canContinue) {
+      _canContinueNotifier.value = canContinue;
+    }
   }
 
   void _onTypeChanged(TransactionType next) {
     if (_type == next) return;
+    unawaited(HapticFeedback.selectionClick());
     setState(() {
       _type = next;
       final list = next == TransactionType.income
@@ -111,7 +142,53 @@ class _TransactionFormSheetState extends State<_TransactionFormSheet> {
     });
   }
 
+  /// Actualiza únicamente el visor mediante `_expressionNotifier` sin reconstruir
+  /// el teclado, los botones ni el árbol de pantalla.
+  void _onKeyTap(String key) {
+    final expr = _expressionNotifier.value;
+
+    if (key == '⌫') {
+      _setExpression(
+        expr.length <= 1 ? '0' : expr.substring(0, expr.length - 1),
+      );
+      return;
+    }
+    if (key == '=') {
+      final v = _evaluate(expr);
+      _setExpression(
+        v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2),
+      );
+      return;
+    }
+
+    const ops = {'+', '-', '×', '÷'};
+    if (ops.contains(key)) {
+      if (expr.isEmpty) return;
+      final last = expr[expr.length - 1];
+      if (ops.contains(last)) {
+        _setExpression(expr.substring(0, expr.length - 1) + key);
+      } else {
+        _setExpression(expr + key);
+      }
+      return;
+    }
+
+    if (key == '.') {
+      final parts = expr.split(RegExp(r'[+\-×÷]'));
+      if (parts.last.contains('.')) return;
+      _setExpression('$expr.');
+      return;
+    }
+
+    if (expr == '0') {
+      _setExpression(key);
+    } else if (expr.length < 16) {
+      _setExpression(expr + key);
+    }
+  }
+
   Future<void> _pickDate() async {
+    unawaited(HapticFeedback.selectionClick());
     final picked = await showDatePicker(
       context: context,
       initialDate: _occurredAt,
@@ -132,18 +209,147 @@ class _TransactionFormSheetState extends State<_TransactionFormSheet> {
     }
   }
 
-  Future<void> _save() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
-    final amount = KaudalValidators.parseAmount(_amountController.text)!;
-    final rate = KaudalValidators.parseAmount(_rateController.text);
+  Future<void> _openDetailsSheet() async {
+    final noteCtrl = TextEditingController(text: _note);
+    final rateCtrl = TextEditingController(
+      text: _vesPerUsdRate.toStringAsFixed(2),
+    );
+    final categories = _type == TransactionType.income
+        ? KaudalCategories.incomeCategories
+        : KaudalCategories.expenseCategories;
 
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      barrierColor: AppTheme.sheetBarrierColor,
+      backgroundColor: context.kdCard,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(ctx).viewInsets.bottom,
+              ),
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 26),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const MagpieSheetHandle(),
+                    Text(
+                      'Detalles del movimiento',
+                      style: Theme.of(ctx).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Categoría',
+                      style: Theme.of(ctx).textTheme.labelLarge,
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: categories.map((item) {
+                        final selected = item.name == _category;
+                        return ChoiceChip(
+                          selected: selected,
+                          label: Text(item.name),
+                          avatar: Icon(
+                            item.icon,
+                            size: 16,
+                            color: selected ? KaudalColors.white : item.color,
+                          ),
+                          onSelected: (_) {
+                            setModalState(() => _category = item.name);
+                            setState(() {});
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Cuenta',
+                      style: Theme.of(ctx).textTheme.labelLarge,
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: KaudalCategories.accounts.map((acc) {
+                        final selected = acc == _account;
+                        return ChoiceChip(
+                          selected: selected,
+                          label: Text(acc),
+                          onSelected: (_) {
+                            setModalState(() => _account = acc);
+                            setState(() {});
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 16),
+                    TextField(
+                      controller: noteCtrl,
+                      textCapitalization: TextCapitalization.sentences,
+                      decoration: const InputDecoration(
+                        labelText: 'Nota o referencia',
+                        hintText: 'Ej. Café, mercado semanal, pago móvil...',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: rateCtrl,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'Tasa snapshot (Bs por \$1 USD)',
+                        prefixText: 'Bs ',
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    FilledButton(
+                      onPressed: () {
+                        final parsedRate =
+                            KaudalValidators.parseAmount(rateCtrl.text);
+                        setState(() {
+                          _note = noteCtrl.text.trim();
+                          if (parsedRate != null && parsedRate > 0) {
+                            _vesPerUsdRate = parsedRate;
+                          }
+                        });
+                        Navigator.of(ctx).pop();
+                      },
+                      child: const Text('Aplicar detalles'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    noteCtrl.dispose();
+    rateCtrl.dispose();
+  }
+
+  Future<void> _confirmAndSave() async {
+    final amount = _evaluatedAmount;
+    if (amount <= 0) return;
+
+    unawaited(HapticFeedback.mediumImpact());
     setState(() => _isSaving = true);
     try {
       final provider = context.read<FinanceProvider>();
-      final effectiveRates = (rate != null && rate > 0)
-          ? provider.fxRates.copyWith(usdToVes: rate)
-          : provider.fxRates;
-      final amountUsd = CurrencyConverter.toUsd(amount, _currency, effectiveRates);
+      final effectiveRates = provider.fxRates.copyWith(usdToVes: _vesPerUsdRate);
+      final amountUsd =
+          CurrencyConverter.toUsd(amount, _currency, effectiveRates);
       final threshold = provider.currentUser?.antExpenseThresholdUsd ?? 10.0;
       final shouldBeAnt = _type == TransactionType.expense &&
           (_manualAnt || amountUsd <= threshold);
@@ -155,20 +361,26 @@ class _TransactionFormSheetState extends State<_TransactionFormSheet> {
         currency: _currency,
         category: _category,
         accountName: _account,
-        note: _noteController.text.trim(),
+        note: _note,
         occurredAt: _occurredAt,
         manualAntFlag: shouldBeAnt,
-        customVesPerUsdRate: rate,
+        customVesPerUsdRate: _vesPerUsdRate,
         relatedDebtId: widget.existing?.relatedDebtId,
         relatedPocketId: widget.existing?.relatedPocketId,
       );
-      if (mounted) Navigator.of(context).pop();
+
+      if (mounted) {
+        setState(() {
+          _savedAmount = amount;
+          _step = _FlowStep.success;
+        });
+      }
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
   }
 
-  Future<void> _delete() async {
+  Future<void> _deleteExisting() async {
     final ex = widget.existing;
     if (ex == null) return;
     final confirmed = await showDialog<bool>(
@@ -200,322 +412,572 @@ class _TransactionFormSheetState extends State<_TransactionFormSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final provider = context.watch<FinanceProvider>();
-    final categories = _type == TransactionType.income
-        ? KaudalCategories.incomeCategories
-        : KaudalCategories.expenseCategories;
-
-    final parsedAmount = KaudalValidators.parseAmount(_amountController.text) ?? 0.0;
-    final parsedRate = KaudalValidators.parseAmount(_rateController.text) ??
-        provider.fxRates.usdToVes;
-    final previewRates = provider.fxRates.copyWith(
-      usdToVes: parsedRate > 0 ? parsedRate : provider.fxRates.usdToVes,
-    );
-    final equivalentText = _currency == 'VES'
-        ? '≈ ${KaudalFormatters.formatMoney(CurrencyConverter.convert(amount: parsedAmount, fromCurrency: 'VES', toCurrency: 'USD', rates: previewRates), 'USD')}'
-        : '≈ ${KaudalFormatters.formatMoney(CurrencyConverter.convert(amount: parsedAmount, fromCurrency: _currency, toCurrency: 'VES', rates: previewRates), 'VES')}';
-
-    return Padding(
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom,
+    return Scaffold(
+      body: SafeArea(
+        child: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 210),
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeInCubic,
+          child: switch (_step) {
+            _FlowStep.amount => _buildAmountStep(context),
+            _FlowStep.confirmation => _buildConfirmationStep(context),
+            _FlowStep.success => _buildSuccessStep(context),
+          },
+        ),
       ),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // PASO 1: VISOR AISLADO + TECLADO NUMÉRICO LIGERO DE CERO LAG
+  // ---------------------------------------------------------------------------
+  Widget _buildAmountStep(BuildContext context) {
+    final baseFx = context.select<FinanceProvider, FxRateSnapshot>(
+      (p) => p.fxRates,
+    );
+    final previewRates = baseFx.copyWith(usdToVes: _vesPerUsdRate);
+    final rateLabel = KaudalFormatters.formatRate(_vesPerUsdRate, 'USD');
+    final symbol = KaudalFormatters.currencySymbol(_currency);
+    final cat = KaudalCategories.byName(
+      _category,
+      isIncome: _type == TransactionType.income,
+    );
+
+    return Column(
+      key: const ValueKey('step_amount'),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 8),
+          child: Row(
             children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: KaudalColors.border,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
+              MagpieCircleButton(
+                icon: Icons.chevron_left_rounded,
+                onTap: () => Navigator.of(context).pop(),
               ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      widget.existing == null
-                          ? 'Nuevo movimiento'
-                          : 'Editar movimiento',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                  ),
-                  if (widget.existing != null)
-                    IconButton(
-                      onPressed: _delete,
-                      tooltip: 'Eliminar',
-                      icon: const Icon(
-                        Icons.delete_outline_rounded,
-                        color: KaudalColors.rose,
-                      ),
-                    ),
+              const Spacer(),
+              MagpieSegmentedToggle<TransactionType>(
+                selected: _type,
+                onChanged: _onTypeChanged,
+                options: const [
+                  (value: TransactionType.expense, label: 'Egreso'),
+                  (value: TransactionType.income, label: 'Ingreso'),
                 ],
               ),
-              const SizedBox(height: 14),
+              const Spacer(),
+              if (widget.existing != null)
+                MagpieCircleButton(
+                  icon: Icons.delete_outline_rounded,
+                  tooltip: 'Eliminar',
+                  onTap: _deleteExisting,
+                )
+              else
+                const SizedBox(width: 42),
+            ],
+          ),
+        ),
 
-              // Selector Ingreso / Egreso
-              Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: KaudalColors.surfaceMuted,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _TypeTab(
-                        label: 'Egreso',
-                        icon: Icons.arrow_downward_rounded,
-                        selected: _type == TransactionType.expense,
-                        activeColor: KaudalColors.rose,
-                        onTap: () => _onTypeChanged(TransactionType.expense),
+        // Zona central: selector de moneda + visor numérico en RepaintBoundary
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  children: KaudalCategories.supportedCurrencies.map((code) {
+                    final selected = _currency == code;
+                    return GestureDetector(
+                      onTap: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        setState(() => _currency = code);
+                      },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? KaudalColors.electricBlue
+                              : context.kdCard,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: selected
+                                ? KaudalColors.electricBlue
+                                : context.kdBorder,
+                          ),
+                        ),
+                        child: Text(
+                          code,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: selected
+                                ? KaudalColors.white
+                                : context.kdTextSecondary,
+                          ),
+                        ),
                       ),
-                    ),
-                    Expanded(
-                      child: _TypeTab(
-                        label: 'Ingreso',
-                        icon: Icons.arrow_upward_rounded,
-                        selected: _type == TransactionType.income,
-                        activeColor: KaudalColors.emerald,
-                        onTap: () => _onTypeChanged(TransactionType.income),
-                      ),
-                    ),
-                  ],
+                    );
+                  }).toList(),
                 ),
-              ),
-              const SizedBox(height: 16),
+                const SizedBox(height: 18),
 
-              // Monto + Moneda
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: TextFormField(
-                      controller: _amountController,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(decimal: true),
-                      onChanged: (_) => setState(() {}),
-                      validator: (v) =>
-                          KaudalValidators.positiveAmount(v, label: 'El monto'),
-                      style: const TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        color: KaudalColors.navy,
-                      ),
-                      decoration: InputDecoration(
-                        labelText: 'Monto',
-                        prefixText:
-                            '${KaudalFormatters.currencySymbol(_currency)} ',
-                        hintText: '0.00',
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 2,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: _currency,
-                      decoration: const InputDecoration(labelText: 'Moneda'),
-                      items: KaudalCategories.supportedCurrencies
-                          .map(
-                            (code) => DropdownMenuItem(
-                              value: code,
-                              child: Text(
-                                code,
-                                style: const TextStyle(
+                // Única zona que se repinta en cada pulsación de tecla
+                RepaintBoundary(
+                  child: ValueListenableBuilder<String>(
+                    valueListenable: _expressionNotifier,
+                    builder: (context, expr, _) {
+                      final amount = _evaluate(expr);
+                      final equivText = _currency == 'VES'
+                          ? '≈ ${KaudalFormatters.formatMoney(CurrencyConverter.convert(amount: amount, fromCurrency: 'VES', toCurrency: 'USD', rates: previewRates), 'USD')}'
+                          : '≈ ${KaudalFormatters.formatMoney(CurrencyConverter.convert(amount: amount, fromCurrency: _currency, toCurrency: 'VES', rates: previewRates), 'VES')}';
+                      final amountFontSize = expr.length > 12
+                          ? 34.0
+                          : (expr.length > 8 ? 42.0 : 52.0);
+
+                      return Column(
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
+                            children: [
+                              Text(
+                                '$symbol ',
+                                style: TextStyle(
+                                  fontSize: 26,
                                   fontWeight: FontWeight.w700,
+                                  color: context.kdTextMuted,
+                                ),
+                              ),
+                              Flexible(
+                                child: Text(
+                                  expr,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: amountFontSize,
+                                    fontWeight: FontWeight.w800,
+                                    color: context.kdTextPrimary,
+                                    letterSpacing: -1.4,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          InkWell(
+                            onTap: _openDetailsSheet,
+                            borderRadius: BorderRadius.circular(16),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: context.kdPrimarySoft,
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              child: Text(
+                                '$equivText · $rateLabel',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: context.isDarkMode
+                                      ? KaudalColors.sky
+                                      : KaudalColors.electricBlue,
                                 ),
                               ),
                             ),
-                          )
-                          .toList(),
-                      onChanged: (val) {
-                        if (val != null) setState(() => _currency = val);
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-
-              // Snapshot de tasa de cambio + equivalencia real
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: KaudalColors.electricBlueSoft,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.currency_exchange_rounded,
-                      size: 18,
-                      color: KaudalColors.electricBlue,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Equivalencia guardada: $equivalentText',
-                            style: const TextStyle(
-                              color: KaudalColors.navy,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const Text(
-                            'Se conserva la tasa de este momento en SQLite.',
-                            style: TextStyle(
-                              color: KaudalColors.textSecondary,
-                              fontSize: 11,
-                            ),
                           ),
                         ],
-                      ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        // Grid del teclado aislado en RepaintBoundary (0 rebuilds al teclear)
+        RepaintBoundary(
+          child: Container(
+            decoration: BoxDecoration(
+              color: context.kdCard,
+              borderRadius:
+                  const BorderRadius.vertical(top: Radius.circular(28)),
+              border: Border(top: BorderSide(color: context.kdBorder)),
+            ),
+            child: Column(
+              children: [
+                InkWell(
+                  onTap: _openDetailsSheet,
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(28)),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: cat.color.withValues(alpha: 0.14),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(cat.icon, color: cat.color, size: 18),
+                        ),
+                        const SizedBox(width: 11),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _category,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: context.kdTextPrimary,
+                                ),
+                              ),
+                              Text(
+                                _note.isNotEmpty
+                                    ? '$_account · $_note'
+                                    : '$_account · Toca para editar nota/categoría',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: context.kdTextSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(
+                          Icons.tune_rounded,
+                          size: 18,
+                          color: context.kdTextMuted,
+                        ),
+                      ],
                     ),
-                    SizedBox(
-                      width: 96,
-                      child: TextFormField(
-                        controller: _rateController,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
+                  ),
+                ),
+                const Divider(),
+
+                // Operadores ligeros
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+                  child: Row(
+                    children: [
+                      for (final op in const ['+', '-', '×', '÷', '='])
+                        Expanded(
+                          child: TactileKeypadButton(
+                            height: 40,
+                            borderRadius: 14,
+                            onPressed: () => _onKeyTap(op),
+                            child: Text(
+                              op,
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                color: context.kdTextSecondary,
+                              ),
+                            ),
+                          ),
                         ),
-                        onChanged: (_) => setState(() {}),
-                        validator: (v) =>
-                            KaudalValidators.positiveAmount(v, label: 'Tasa'),
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          fillColor: KaudalColors.white,
-                          contentPadding:
-                              EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                          labelText: 'Bs/\$',
+                    ],
+                  ),
+                ),
+
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Column(
+                    children: [
+                      _MagpieKeyRow(
+                        keys: const ['1', '2', '3'],
+                        onTap: _onKeyTap,
+                      ),
+                      _MagpieKeyRow(
+                        keys: const ['4', '5', '6'],
+                        onTap: _onKeyTap,
+                      ),
+                      _MagpieKeyRow(
+                        keys: const ['7', '8', '9'],
+                        onTap: _onKeyTap,
+                      ),
+                      _MagpieKeyRow(
+                        keys: const ['.', '0', '⌫'],
+                        onTap: _onKeyTap,
+                      ),
+                    ],
+                  ),
+                ),
+
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 8, 18, 16),
+                  child: Row(
+                    children: [
+                      TactileKeypadButton(
+                        height: 52,
+                        borderRadius: 26,
+                        backgroundColor: context.kdSurfaceMuted,
+                        onPressed: _pickDate,
+                        child: SizedBox(
+                          width: 52,
+                          child: Icon(
+                            Icons.calendar_today_rounded,
+                            size: 19,
+                            color: context.kdTextPrimary,
+                          ),
                         ),
                       ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        // Solo se reconstruye si cambia entre 0 y >0 (no en cada dígito)
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: _canContinueNotifier,
+                          builder: (context, canContinue, _) {
+                            return FilledButton(
+                              onPressed: canContinue
+                                  ? () {
+                                      unawaited(HapticFeedback.lightImpact());
+                                      final amount = _evaluatedAmount;
+                                      _setExpression(
+                                        amount == amount.roundToDouble()
+                                            ? amount.toStringAsFixed(0)
+                                            : amount.toStringAsFixed(2),
+                                      );
+                                      setState(
+                                        () => _step = _FlowStep.confirmation,
+                                      );
+                                    }
+                                  : null,
+                              child: const Text('Continuar'),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // PASO 2: PANTALLA DE CONFIRMACIÓN TIPO RECIBO / RESUMEN
+  // ---------------------------------------------------------------------------
+  Widget _buildConfirmationStep(BuildContext context) {
+    final provider = context.watch<FinanceProvider>();
+    final amount = _evaluatedAmount;
+    final previewRates = provider.fxRates.copyWith(usdToVes: _vesPerUsdRate);
+    final amountUsd =
+        CurrencyConverter.toUsd(amount, _currency, previewRates);
+    final equivVes = CurrencyConverter.convert(
+      amount: amount,
+      fromCurrency: _currency,
+      toCurrency: 'VES',
+      rates: previewRates,
+    );
+    final cat = KaudalCategories.byName(
+      _category,
+      isIncome: _type == TransactionType.income,
+    );
+
+    return Column(
+      key: const ValueKey('step_confirmation'),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 6),
+          child: Row(
+            children: [
+              MagpieCircleButton(
+                icon: Icons.chevron_left_rounded,
+                onTap: () => setState(() => _step = _FlowStep.amount),
+              ),
+              Expanded(
+                child: Text(
+                  'Confirmación',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
+              const SizedBox(width: 42),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+            children: [
+              Text(
+                KaudalFormatters.formatMoney(amount, _currency),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 38,
+                  fontWeight: FontWeight.w800,
+                  color: context.kdTextPrimary,
+                  letterSpacing: -1.2,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                KaudalFormatters.formatShortDate(_occurredAt),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: context.kdTextSecondary,
+                ),
+              ),
+              const SizedBox(height: 24),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: context.kdCard,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: context.kdBorder),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: cat.color.withValues(alpha: 0.14),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(cat.icon, color: cat.color, size: 22),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _category,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: context.kdTextPrimary,
+                                ),
+                              ),
+                              Text(
+                                _type == TransactionType.income
+                                    ? 'Ingreso en $_currency'
+                                    : 'Egreso en $_currency',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: context.kdTextSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _openDetailsSheet,
+                          child: const Text('Editar'),
+                        ),
+                      ],
                     ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Divider(),
+                    ),
+                    _ReceiptRow(label: 'Cuenta', value: _account),
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
-
-              // Categorías
-              Text(
-                'Categoría',
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: categories.map((item) {
-                  final selected = item.name == _category;
-                  return ChoiceChip(
-                    selected: selected,
-                    label: Text(item.name),
-                    avatar: Icon(
-                      item.icon,
-                      size: 16,
-                      color: selected ? KaudalColors.white : item.color,
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: context.kdCard,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: context.kdBorder),
+                ),
+                child: Column(
+                  children: [
+                    _ReceiptRow(
+                      label: 'Equivalencia USD',
+                      value: KaudalFormatters.formatMoney(amountUsd, 'USD'),
                     ),
-                    onSelected: (_) => setState(() => _category = item.name),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 16),
-
-              // Cuenta y fecha
-              Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      initialValue: KaudalCategories.accounts.contains(_account)
-                          ? _account
-                          : KaudalCategories.accounts.first,
-                      decoration: const InputDecoration(labelText: 'Cuenta'),
-                      items: KaudalCategories.accounts
-                          .map(
-                            (acc) => DropdownMenuItem(
-                              value: acc,
-                              child: Text(
-                                acc,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (v) {
-                        if (v != null) setState(() => _account = v);
-                      },
+                    const SizedBox(height: 12),
+                    _ReceiptRow(
+                      label: 'Equivalencia VES',
+                      value: KaudalFormatters.formatMoney(equivVes, 'VES'),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: InkWell(
-                      onTap: _pickDate,
-                      borderRadius: BorderRadius.circular(16),
-                      child: InputDecorator(
-                        decoration: const InputDecoration(
-                          labelText: 'Fecha',
-                          suffixIcon: Icon(Icons.calendar_today_rounded, size: 18),
-                        ),
-                        child: Text(
-                          KaudalFormatters.formatShortDate(_occurredAt),
-                          style: const TextStyle(
-                            fontSize: 14,
+                    const SizedBox(height: 12),
+                    _ReceiptRow(
+                      label: 'Tasa guardada',
+                      value: KaudalFormatters.formatRate(_vesPerUsdRate, 'USD'),
+                    ),
+                    const SizedBox(height: 12),
+                    _ReceiptRow(
+                      label: 'Nota',
+                      value: _note.isNotEmpty ? _note : 'Sin nota',
+                      onTap: _openDetailsSheet,
+                    ),
+                    if (_type == TransactionType.expense) ...[
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 10),
+                        child: Divider(),
+                      ),
+                      SwitchListTile.adaptive(
+                        contentPadding: EdgeInsets.zero,
+                        value: _manualAnt,
+                        activeTrackColor: KaudalColors.electricBlue,
+                        title: Text(
+                          'Etiquetar en Radar Hormiga',
+                          style: TextStyle(
+                            fontSize: 13.5,
                             fontWeight: FontWeight.w600,
+                            color: context.kdTextPrimary,
                           ),
                         ),
+                        onChanged: (val) => setState(() => _manualAnt = val),
                       ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-
-              TextFormField(
-                controller: _noteController,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
-                  labelText: 'Nota o descripción (opcional)',
-                  hintText: 'Ej. Café con pan, mercado semanal, pago móvil...',
+                    ],
+                  ],
                 ),
               ),
-
-              if (_type == TransactionType.expense) ...[
-                const SizedBox(height: 8),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  value: _manualAnt,
-                  activeTrackColor: KaudalColors.electricBlue,
-                  title: const Text(
-                    'Marcar en Radar de gastos hormiga',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: Text(
-                    'También se detectan automáticamente egresos ≤ \$${(provider.currentUser?.antExpenseThresholdUsd ?? 10).toStringAsFixed(0)} USD.',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  onChanged: (v) => setState(() => _manualAnt = v),
-                ),
-              ],
-              const SizedBox(height: 18),
-
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
+          child: Column(
+            children: [
+              Text(
+                'Se guardará 100% offline en SQLite conservando esta tasa.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11.5, color: context.kdTextMuted),
+              ),
+              const SizedBox(height: 12),
               FilledButton(
-                onPressed: _isSaving ? null : _save,
+                onPressed: _isSaving ? null : _confirmAndSave,
                 child: _isSaving
                     ? const SizedBox(
                         width: 22,
@@ -527,65 +989,256 @@ class _TransactionFormSheetState extends State<_TransactionFormSheet> {
                       )
                     : Text(
                         widget.existing == null
-                            ? 'Guardar movimiento'
-                            : 'Actualizar movimiento',
+                            ? 'Confirmar y guardar'
+                            : 'Confirmar cambios',
                       ),
               ),
             ],
           ),
         ),
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // PASO 3: ESTADO DE ÉXITO
+  // ---------------------------------------------------------------------------
+  Widget _buildSuccessStep(BuildContext context) {
+    return Padding(
+      key: const ValueKey('step_success'),
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 22),
+      child: Column(
+        children: [
+          const Spacer(),
+          Container(
+            width: 82,
+            height: 82,
+            decoration: BoxDecoration(
+              color: _type == TransactionType.income
+                  ? KaudalColors.emerald
+                  : KaudalColors.electricBlue,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: (_type == TransactionType.income
+                          ? KaudalColors.emerald
+                          : KaudalColors.electricBlue)
+                      .withValues(alpha: 0.30),
+                  blurRadius: 24,
+                  offset: const Offset(0, 10),
+                ),
+              ],
+            ),
+            child: const Icon(
+              Icons.check_rounded,
+              color: KaudalColors.white,
+              size: 42,
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text(
+            widget.existing == null
+                ? 'Movimiento guardado'
+                : 'Movimiento actualizado',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.headlineMedium,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '${KaudalFormatters.formatMoney(_savedAmount, _currency)} · $_category',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: context.kdTextPrimary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '$_account · ${KaudalFormatters.formatShortDate(_occurredAt)}',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: context.kdTextSecondary),
+          ),
+          const Spacer(),
+          if (widget.existing == null) ...[
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () {
+                      _setExpression('0');
+                      setState(() {
+                        _note = '';
+                        _step = _FlowStep.amount;
+                      });
+                    },
+                    child: const Text('Registrar otro'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Listo'),
+                  ),
+                ),
+              ],
+            ),
+          ] else
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Listo'),
+            ),
+        ],
       ),
+    );
+  }
+
+  static double? _evalMath(String expr) {
+    final tokens = <String>[];
+    final buf = StringBuffer();
+    for (int i = 0; i < expr.length; i++) {
+      final ch = expr[i];
+      if ('+-×÷'.contains(ch)) {
+        if (buf.isNotEmpty) {
+          tokens.add(buf.toString());
+          buf.clear();
+        }
+        tokens.add(ch);
+      } else {
+        buf.write(ch);
+      }
+    }
+    if (buf.isNotEmpty) tokens.add(buf.toString());
+    if (tokens.isEmpty) return 0.0;
+    if ('+-×÷'.contains(tokens.last)) tokens.removeLast();
+    if (tokens.isEmpty) return 0.0;
+
+    final values = <double>[];
+    final ops = <String>[];
+    for (int i = 0; i < tokens.length; i++) {
+      if (i.isEven) {
+        final v = double.tryParse(tokens[i]);
+        if (v == null) return null;
+        values.add(v);
+      } else {
+        ops.add(tokens[i]);
+      }
+    }
+    if (values.isEmpty) return 0.0;
+
+    final rVals = <double>[values.first];
+    final rOps = <String>[];
+    for (int i = 0; i < ops.length && i + 1 < values.length; i++) {
+      if (ops[i] == '×') {
+        rVals[rVals.length - 1] *= values[i + 1];
+      } else if (ops[i] == '÷') {
+        if (values[i + 1] == 0) return 0.0;
+        rVals[rVals.length - 1] /= values[i + 1];
+      } else {
+        rOps.add(ops[i]);
+        rVals.add(values[i + 1]);
+      }
+    }
+
+    var total = rVals.first;
+    for (int i = 0; i < rOps.length && i + 1 < rVals.length; i++) {
+      if (rOps[i] == '+') {
+        total += rVals[i + 1];
+      } else {
+        total -= rVals[i + 1];
+      }
+    }
+    return total < 0 ? 0.0 : total;
+  }
+}
+
+class _MagpieKeyRow extends StatelessWidget {
+  const _MagpieKeyRow({required this.keys, required this.onTap});
+
+  final List<String> keys;
+  final ValueChanged<String> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final textColor = context.kdTextPrimary;
+    return Row(
+      children: keys.map((key) {
+        return Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+            child: TactileKeypadButton(
+              height: 50,
+              borderRadius: 18,
+              onPressed: () => onTap(key),
+              child: key == '⌫'
+                  ? Icon(
+                      Icons.backspace_outlined,
+                      size: 21,
+                      color: textColor,
+                    )
+                  : Text(
+                      key,
+                      style: TextStyle(
+                        fontSize: 23,
+                        fontWeight: FontWeight.w700,
+                        color: textColor,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+            ),
+          ),
+        );
+      }).toList(),
     );
   }
 }
 
-class _TypeTab extends StatelessWidget {
-  const _TypeTab({
+class _ReceiptRow extends StatelessWidget {
+  const _ReceiptRow({
     required this.label,
-    required this.icon,
-    required this.selected,
-    required this.activeColor,
-    required this.onTap,
+    required this.value,
+    this.onTap,
   });
 
   final String label;
-  final IconData icon;
-  final bool selected;
-  final Color activeColor;
-  final VoidCallback onTap;
+  final String value;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(13),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(vertical: 11),
-        decoration: BoxDecoration(
-          color: selected ? activeColor : Colors.transparent,
-          borderRadius: BorderRadius.circular(13),
+    final row = Row(
+      children: [
+        Text(
+          label,
+          style: TextStyle(fontSize: 13.5, color: context.kdTextSecondary),
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 18,
-              color: selected ? KaudalColors.white : KaudalColors.textSecondary,
+        const Spacer(),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: context.kdTextPrimary,
             ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(
-                color: selected ? KaudalColors.white : KaudalColors.textSecondary,
-                fontWeight: FontWeight.w700,
-                fontSize: 14,
-              ),
-            ),
-          ],
+          ),
         ),
-      ),
+        if (onTap != null) ...[
+          const SizedBox(width: 4),
+          Icon(
+            Icons.chevron_right_rounded,
+            size: 16,
+            color: context.kdTextMuted,
+          ),
+        ],
+      ],
     );
+
+    if (onTap == null) return row;
+    return InkWell(onTap: onTap, child: row);
   }
 }

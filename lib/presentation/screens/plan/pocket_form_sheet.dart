@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/constants/categories.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/theme/kaudal_colors.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/validators.dart';
@@ -31,7 +32,8 @@ Future<void> showPocketFormSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: KaudalColors.white,
+    barrierColor: AppTheme.sheetBarrierColor,
+    backgroundColor: context.kdCard,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
@@ -195,12 +197,24 @@ class _PocketFormSheetState extends State<_PocketFormSheet> {
         bottom: MediaQuery.of(context).viewInsets.bottom,
       ),
       child: SingleChildScrollView(
+        physics: const BouncingScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
         child: Form(
           key: _formKey,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 4.5,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: context.kdBorder,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
               Row(
                 children: [
                   Expanded(
@@ -318,7 +332,10 @@ class _PocketFormSheetState extends State<_PocketFormSheet> {
                         color: color,
                         shape: BoxShape.circle,
                         border: selected
-                            ? Border.all(color: KaudalColors.navy, width: 3)
+                            ? Border.all(
+                                color: context.kdTextPrimary,
+                                width: 3,
+                              )
                             : null,
                       ),
                       child: selected

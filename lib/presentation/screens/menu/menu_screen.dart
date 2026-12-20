@@ -6,15 +6,16 @@ import '../../../core/utils/formatters.dart';
 import '../../../core/utils/validators.dart';
 import '../../providers/finance_provider.dart';
 import '../../widgets/kaudal_logo.dart';
+import '../../widgets/magpie_widgets.dart';
 import '../accounts/accounts_screen.dart';
 import '../calculator/fx_calculator_screen.dart';
 import '../plan/debt_form_screen.dart';
-import '../transactions/transactions_screen.dart';
 import 'backup_export_screen.dart';
 
-/// Pantalla Menú inspirada en Rial:
-/// Encabezado de perfil con avatar inicial, tarjetas de estado/perfil,
-/// y cuadrículas limpias de Gestión financiera y Herramientas.
+/// Pantalla Perfil / Menú inspirada en Magpie con identidad Kaudal:
+/// - Avatar centrado + nombre y correo.
+/// - Banner de Balance Total en Azul Eléctrico (#0066FF) con flecha diagonal.
+/// - Lista de ajustes en tarjetas planas con íconos circulares y switch de Modo Oscuro.
 class MenuScreen extends StatelessWidget {
   const MenuScreen({
     super.key,
@@ -25,13 +26,14 @@ class MenuScreen extends StatelessWidget {
 
   Future<void> _showEditProfileDialog(BuildContext context) async {
     final provider = context.read<FinanceProvider>();
-    final ctrl = TextEditingController(text: provider.currentUser?.fullName ?? '');
+    final ctrl =
+        TextEditingController(text: provider.currentUser?.fullName ?? '');
     final formKey = GlobalKey<FormState>();
 
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Mi perfil'),
+        title: const Text('Información personal'),
         content: Form(
           key: formKey,
           child: TextFormField(
@@ -96,28 +98,33 @@ class MenuScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Menú'),
-        centerTitle: false,
+        title: const Text('Perfil'),
         actions: [
-          IconButton(
-            tooltip: 'Cerrar sesión',
-            onPressed: () => _confirmLogout(context),
-            icon: const Icon(Icons.logout_rounded),
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: MagpieCircleButton(
+              icon: Icons.logout_rounded,
+              tooltip: 'Cerrar sesión',
+              onTap: () => _confirmLogout(context),
+            ),
           ),
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(18, 6, 18, 108),
+        physics: const BouncingScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
+        ),
+        padding: const EdgeInsets.fromLTRB(18, 6, 18, 124),
         children: [
-          // Perfil centrado estilo Rial
+          // Avatar centrado estilo Magpie
           Column(
             children: [
               Container(
                 width: 82,
                 height: 82,
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  gradient: LinearGradient(
+                  gradient: const LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                     colors: [
@@ -125,6 +132,7 @@ class MenuScreen extends StatelessWidget {
                       KaudalColors.electricBlue,
                     ],
                   ),
+                  border: Border.all(color: context.kdBorder, width: 2),
                 ),
                 alignment: Alignment.center,
                 child: Text(
@@ -148,269 +156,174 @@ class MenuScreen extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 18),
 
-          // Tarjetas dobles superiores estilo Rial
-          Row(
-            children: [
-              Expanded(
-                child: _ProfileInfoCard(
-                  topWidget: const KaudalLogo(size: 18, darkSurface: false),
-                  title: '100% Offline',
-                  subtitle: 'SQLite local activo',
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const BackupExportScreen(),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _ProfileInfoCard(
-                  topWidget: const Icon(
-                    Icons.person_outline_rounded,
-                    color: KaudalColors.navy,
-                    size: 22,
-                  ),
-                  title: 'Mi perfil',
-                  subtitle: 'Editar tus datos',
-                  onTap: () => _showEditProfileDialog(context),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-
-          // Gestión financiera
-          Text(
-            'Gestión financiera',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 12,
-            runSpacing: 16,
-            children: [
-              _MenuGridTile(
-                icon: Icons.account_balance_wallet_outlined,
-                label: 'Cuentas',
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const AccountsScreen(),
-                  ),
-                ),
-              ),
-              _MenuGridTile(
-                icon: Icons.swap_vert_rounded,
-                label: 'Movimientos',
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const TransactionsScreen(),
-                  ),
-                ),
-              ),
-              _MenuGridTile(
-                icon: Icons.receipt_long_outlined,
-                label: 'Deudas y\nCuotas',
-                onTap: () => onOpenPlanTab(0),
-              ),
-              _MenuGridTile(
-                icon: Icons.savings_outlined,
-                label: 'Bolsillos',
-                onTap: () => onOpenPlanTab(1),
-              ),
-              _MenuGridTile(
-                icon: Icons.handshake_outlined,
-                label: 'Pagar /\nCobrar',
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const DebtFormScreen(),
-                  ),
-                ),
-              ),
-              _MenuGridTile(
-                icon: Icons.radar_rounded,
-                label: 'Radar\nHormiga',
-                badgeColor: KaudalColors.amber,
-                onTap: () => onOpenPlanTab(2),
-              ),
-            ],
-          ),
-          const SizedBox(height: 26),
-
-          // Herramientas
-          Text(
-            'Herramientas',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 12,
-            runSpacing: 16,
-            children: [
-              _MenuGridTile(
-                icon: Icons.calculate_outlined,
-                label: 'Calculadora\nFX',
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const FxCalculatorScreen(),
-                  ),
-                ),
-              ),
-              _MenuGridTile(
-                icon: Icons.download_rounded,
-                label: 'Exportar\nCSV / JSON',
-                badgeColor: KaudalColors.electricBlue,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const BackupExportScreen(),
-                  ),
-                ),
-              ),
-              _MenuGridTile(
-                icon: provider.hideBalance
-                    ? Icons.visibility_outlined
-                    : Icons.visibility_off_outlined,
-                label: provider.hideBalance
-                    ? 'Mostrar\nsaldos'
-                    : 'Ocultar\nsaldos',
-                onTap: provider.toggleHideBalance,
-              ),
-              _MenuGridTile(
-                icon: Icons.logout_rounded,
-                label: 'Cerrar\nsesión',
-                onTap: () => _confirmLogout(context),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ProfileInfoCard extends StatelessWidget {
-  const _ProfileInfoCard({
-    required this.topWidget,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  final Widget topWidget;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: KaudalColors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: KaudalColors.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            topWidget,
-            const SizedBox(height: 14),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w700,
-                color: KaudalColors.navy,
-              ),
+          // Tarjeta banner de Balance Total estilo Magpie en Azul Eléctrico Kaudal (#0066FF)
+          InkWell(
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const AccountsScreen()),
             ),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              style: const TextStyle(
-                fontSize: 12,
-                color: KaudalColors.textMuted,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _MenuGridTile extends StatelessWidget {
-  const _MenuGridTile({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.badgeColor,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final Color? badgeColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: SizedBox(
-        width: 78,
-        child: Column(
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Container(
-                  width: 60,
-                  height: 60,
-                  decoration: BoxDecoration(
-                    color: KaudalColors.white,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: KaudalColors.border),
-                  ),
-                  child: Icon(icon, color: KaudalColors.navy, size: 24),
+            borderRadius: BorderRadius.circular(22),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    KaudalColors.electricBlue,
+                    Color(0xFF0048CC),
+                  ],
                 ),
-                if (badgeColor != null)
-                  Positioned(
-                    right: -2,
-                    top: -2,
-                    child: Container(
-                      width: 14,
-                      height: 14,
-                      decoration: BoxDecoration(
-                        color: badgeColor,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: KaudalColors.white, width: 2),
-                      ),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Balance total',
+                          style: TextStyle(
+                            color: KaudalColors.white.withValues(alpha: 0.78),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          KaudalFormatters.formatMoney(
+                            provider.totalBalanceInDisplayCurrency,
+                            provider.displayCurrency,
+                            hidden: provider.hideBalance,
+                          ),
+                          style: const TextStyle(
+                            color: KaudalColors.white,
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.8,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              label,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: KaudalColors.navy,
-                height: 1.2,
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: KaudalColors.white.withValues(alpha: 0.18),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.north_east_rounded,
+                      color: KaudalColors.white,
+                      size: 20,
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 14),
+
+          // Lista de tarjetas de configuración estilo Magpie
+          MagpieSettingsTile(
+            icon: provider.isDarkMode
+                ? Icons.dark_mode_rounded
+                : Icons.light_mode_rounded,
+            iconColor: provider.isDarkMode
+                ? KaudalColors.sky
+                : KaudalColors.electricBlue,
+            title: 'Modo oscuro',
+            subtitle: provider.isDarkMode
+                ? 'Paleta nocturna Kaudal activa'
+                : 'Cambiar a interfaz oscura',
+            onTap: () => provider.toggleDarkMode(!provider.isDarkMode),
+            trailing: Switch.adaptive(
+              value: provider.isDarkMode,
+              activeTrackColor: KaudalColors.electricBlue,
+              onChanged: provider.toggleDarkMode,
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          MagpieSettingsTile(
+            icon: Icons.person_outline_rounded,
+            title: 'Información personal',
+            subtitle: 'Nombre, correo y preferencias',
+            onTap: () => _showEditProfileDialog(context),
+          ),
+          const SizedBox(height: 10),
+
+          MagpieSettingsTile(
+            icon: Icons.account_balance_wallet_outlined,
+            title: 'Cuentas y monedas',
+            subtitle: 'USD, Bolívares y USDT',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const AccountsScreen()),
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          MagpieSettingsTile(
+            icon: Icons.calculate_outlined,
+            title: 'Calculadora y tasas FX',
+            subtitle:
+                '${KaudalFormatters.formatRate(provider.fxRates.usdToVes, 'USD')} · Editable',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const FxCalculatorScreen(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          MagpieSettingsTile(
+            icon: Icons.receipt_long_outlined,
+            title: 'Deudas y cuotas',
+            subtitle: 'Por pagar, por cobrar y abonos parciales',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const DebtFormScreen()),
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          MagpieSettingsTile(
+            icon: Icons.radar_rounded,
+            iconColor: KaudalColors.amber,
+            title: 'Radar de gastos hormiga',
+            subtitle: 'Fugas pequeñas repetitivas (7 / 30 días)',
+            onTap: () => onOpenPlanTab(2),
+          ),
+          const SizedBox(height: 10),
+
+          MagpieSettingsTile(
+            icon: Icons.download_outlined,
+            iconColor: KaudalColors.emerald,
+            title: 'Respaldo y exportación',
+            subtitle: 'Exportar CSV y JSON 100% offline',
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const BackupExportScreen(),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          MagpieSettingsTile(
+            icon: provider.hideBalance
+                ? Icons.visibility_outlined
+                : Icons.visibility_off_outlined,
+            title: provider.hideBalance ? 'Mostrar saldos' : 'Ocultar saldos',
+            subtitle: 'Privacidad rápida en pantalla',
+            onTap: provider.toggleHideBalance,
+          ),
+
+          const SizedBox(height: 22),
+          const Center(child: KaudalLogo(size: 22)),
+        ],
       ),
     );
   }

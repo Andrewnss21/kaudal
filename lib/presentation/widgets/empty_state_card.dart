@@ -24,9 +24,9 @@ class EmptyStateCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 30),
       decoration: BoxDecoration(
-        color: KaudalColors.white,
+        color: context.kdCard,
         borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: KaudalColors.border),
+        border: Border.all(color: context.kdBorder),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -34,11 +34,11 @@ class EmptyStateCard extends StatelessWidget {
           Container(
             width: 52,
             height: 52,
-            decoration: const BoxDecoration(
-              color: KaudalColors.surfaceMuted,
+            decoration: BoxDecoration(
+              color: context.kdSurfaceMuted,
               shape: BoxShape.circle,
             ),
-            child: Icon(icon, color: KaudalColors.navy, size: 24),
+            child: Icon(icon, color: context.kdTextPrimary, size: 24),
           ),
           const SizedBox(height: 14),
           Text(
